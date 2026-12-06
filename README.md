@@ -89,11 +89,9 @@ node --test
 6. **On your turn** (yellow "Your turn!" plus a buzz on Android phones), play with your finger or mouse:
    - **Take a card:** drag it from the **deck** or the **open card** into your hand, or just tap the pile.
    - **Throw:** drag a card onto the **open pile**. You can also tap a card, then tap the open pile. You can't throw back the card you just took from the open pile.
-   - **Show:** drag your 14th card onto the **SHOW** slot. A declare board opens with four slots: **1st life** (must be a pure sequence), **2nd life** (any sequence), **Group 3** and **Group 4** (a set or sequence; they can stay empty if your lives are long). Your groups are already placed in order; drag cards between slots, then tap **Declare ✓**.
-     - Valid: the round ends and everyone sees the winner's slots and all hands.
-     - Not valid: only you see it, with the wrong slots outlined in red. Fix them and tap **Declare again**, or tap **Sorry, wrong show 🙈**.
-     - **Sorry, wrong show** (available any time on the board) ends the round with no winner; everyone sees the attempt and all hands.
-     - Dragged to SHOW by mistake? Tap **Back to game** before you declare.
+   - **Show:** drag your 14th card onto the **SHOW** slot. A declare board opens with four slots: **1st life** (must be a pure sequence), **2nd life** (any sequence), **Group 3** and **Group 4** (a set or sequence; they can stay empty if your lives are long). Your groups are already placed in order; drag cards between slots.
+     - **Back to game:** changed your mind? Your cards go back and it's still your turn.
+     - **Declare ✓:** final. A correct show wins; everyone sees your slots and all hands. A wrong show ends the round with no winner; everyone sees the attempt and the reason.
 7. **Arrange cards however you like**, all side by side. The game gives no hints while you play; it only checks when you declare.
    - Drag a card into another group, or onto **＋ New group** (it appears while you drag). Pairs like 5♣ 5♦ waiting for a third are fine.
    - Tap several cards and press **Group** to put them together.

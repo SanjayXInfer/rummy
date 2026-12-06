@@ -354,11 +354,6 @@ const actions = {
   menu: () => { S.menu = !S.menu; S.tray = false; render(); },
   declare: () => declareNow(),
   undeclare: () => { S.declare = null; S.selected.clear(); render(); },
-  wrongshow: () => {
-    if (!S.declare || S.pending) return;
-    if (!confirm('Sorry, wrong show? This ends the round for everyone.')) return;
-    send({ type: 'wrongshow', slots: S.declare.slots.map((g) => g.slice()) });
-  },
   toslot: (el) => {
     if (!S.selected.size) return;
     moveDeclare(orderedSelected(), el.dataset.s === 'rest' ? 'rest' : Number(el.dataset.s));
@@ -434,7 +429,6 @@ function declareNow() {
   if (S.pending) return;
   D.error = '';
   D.checking = true;
-  D.tried = true;
   send({ type: 'show', slots: D.slots.map((g) => g.slice()), discard: D.finish });
   render();
 }
@@ -758,8 +752,7 @@ const SLOT_HINT = ['Pure sequence', 'Sequence', 'Set or sequence', 'Set or seque
 function declareView() {
   const D = S.declare;
   const dc = (c) => cardHtml(c, { drag: true, cls: S.selected.has(c) ? 'sel' : '' });
-  // After a failed declare, mark the slots the host rejected.
-  const bad = (i) => D.error && D.error.includes(R.SLOT_NAMES[i]);
+  const bad = () => false;
   const slot = (g, i) => `<div class="slot ${bad(i) ? 'bad' : ''}" data-drop="s:${i}">
       <div class="slothead" data-act="toslot" data-s="${i}"><b>${bad(i) ? '✗ ' : ''}${R.SLOT_NAMES[i]}</b><span>${SLOT_HINT[i]}</span></div>
       <div class="cards">${g.map(dc).join('') || '<span class="empty">Drop cards here</span>'}</div></div>`;
@@ -767,7 +760,7 @@ function declareView() {
     <div class="dhead">
       <div><b>Arrange your show</b><span class="muted"> · throwing</span></div>
       ${cardHtml(D.finish, { cls: 'finish' })}
-      ${D.error ? `<div class="derr">${/Place all/.test(D.error) ? esc(D.error) : 'Wrong show — fix the red slots, or say sorry'}</div>` : `<div class="dtip">Drag cards into the slots. ${S.selected.size ? 'Tap a slot name to move the selected cards.' : ''}</div>`}
+      ${D.error ? `<div class="derr">${esc(D.error)}</div>` : `<div class="dtip">Drag cards into the slots, then Declare. Declaring is final — a wrong show ends the round.</div>`}
     </div>
     <div class="slots">${D.slots.map(slot).join('')}</div>
     <div class="slot rest" data-drop="s:rest">
@@ -775,9 +768,8 @@ function declareView() {
       <div class="cards">${D.rest.map(dc).join('') || '<span class="empty">All cards placed ✓</span>'}</div>
     </div>
     <div class="dbtns">
-      ${D.tried ? '' : '<button class="btn-ghost" data-act="undeclare">Back to game</button>'}
-      <button class="btn-sorry" data-act="wrongshow" ${S.pending ? 'disabled' : ''}>Sorry, wrong show 🙈</button>
-      <button class="btn-gold" data-act="declare" ${D.rest.length || D.checking || S.pending ? 'disabled' : ''}>${D.checking ? 'Checking…' : D.tried ? 'Declare again ✓' : 'Declare ✓'}</button>
+      <button class="btn-ghost" data-act="undeclare" ${D.checking ? 'disabled' : ''}>Back to game</button>
+      <button class="btn-gold" data-act="declare" ${D.rest.length || D.checking || S.pending ? 'disabled' : ''}>${D.checking ? 'Checking…' : 'Declare ✓'}</button>
     </div>
   </div>`;
 }
@@ -797,6 +789,7 @@ function resultView() {
       <div class="cards">${(p.reveal.hands[u] || []).map((c) => cardHtml(c)).join('')}</div></div>`).join('');
   return `<div class="overlay"><div class="sheet result" data-k="result">
       <h2>${w ? `🎉 ${w === S.uid ? 'You win!' : esc(nameOf(w)) + ' wins!'}` : `🙈 ${p.wrong === S.uid ? 'Oops — your wrong show' : esc(nameOf(p.wrong)) + ' made a wrong show'}`}</h2>
+      ${!w && p.wrongReason ? `<div class="why">${esc(p.wrongReason)}</div>` : ''}
       <div class="mini">
         <div class="rrow"><div class="who">${esc(nameOf(who))}</div><div class="wgroups">${wg}</div></div>
         ${others}

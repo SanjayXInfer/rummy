@@ -449,3 +449,5 @@ body.drag-card .newzone { display: flex; animation: popIn .2s var(--ease); }
 .btn-sorry { background: linear-gradient(180deg, #ff8a7a, #d9453a); color: #fff; box-shadow: 0 4px 0 #8f2219, 0 8px 18px rgba(0,0,0,.25); }
 .btn-sorry:active:not(:disabled) { box-shadow: 0 1px 0 #8f2219; }
 .result .muted { margin: 4px 0; }
+
+.result .why { text-align: center; font-size: 13px; font-weight: 700; color: #ffb3ab; margin-top: -4px; }

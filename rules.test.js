@@ -257,12 +257,20 @@ test('show move with slots goes through the engine', () => {
   assert.equal(publicView(r.state).reveal.slots, true);
   // Pair of 9s plus a stray card in group 3: invalid, turn continues.
   const bad = [['5H0', '6H0', '7H0', '8H0'], ['AS0', '2S0', '3S0'], ['9C0', '9D0', 'KC0'], ['KS0', 'KD0', '9H0']];
+  // Declaring is final: a wrong declaration ends the round as a wrong show.
   r = applyMove(st, p, { type: 'show', slots: bad, discard: '4D0' });
-  assert.match(r.error, /Group 3 is not a valid/);
+  assert.equal(r.error, null);
+  let v = publicView(r.state);
+  assert.equal(v.phase, 'ended');
+  assert.equal(v.winner, null);
+  assert.equal(v.wrong, p);
+  assert.match(v.wrongReason, /Group 3 is not a valid/);
   // Firebase drops empty slots: an object with a missing key still works.
-  const sparse = { 0: ['AS0', '2S0', '3S0', '4D0', '5H0'].slice(0, 3), 1: ['5H0', '6H0', '7H0', '8H0'], 3: ['9C0', '9D0', '9H0', 'KS0', 'KD0', 'KC0'] };
+  const sparse = { 0: ['AS0', '2S0', '3S0'], 1: ['5H0', '6H0', '7H0', '8H0'], 3: ['9C0', '9D0', '9H0', 'KS0', 'KD0', 'KC0'] };
   r = applyMove(st, p, { type: 'show', slots: sparse, discard: '4D0' });
-  assert.match(r.error, /Group 4 is not a valid/);
+  assert.match(publicView(r.state).wrongReason, /Group 4 is not a valid/);
+  // Cards that don't match the hand are refused without ending the round.
+  assert.match(applyMove(st, p, { type: 'show', slots: [['AS0']], discard: '4D0' }).error, /do not match/);
 });
 
 test('sorry, wrong show: round ends with no winner and the attempt is revealed', () => {

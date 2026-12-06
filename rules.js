@@ -165,6 +165,7 @@ export function normalizeState(st) {
   st.wild = st.wild || null;
   st.winner = st.winner || null;
   st.wrong = st.wrong || null;
+  st.wrongReason = st.wrongReason || null;
   st.winGroups = st.winGroups || null;
   // Firebase may return a list with an empty slot as an object or with holes.
   if (st.winGroups && !Array.isArray(st.winGroups)) st.winGroups = [0, 1, 2, 3].map((i) => st.winGroups[i] || []);
@@ -230,6 +231,18 @@ export function applyMove(state, uid, move, rng = Math.random) {
       return fail('Your groups do not match your hand — try again');
     if (move.discard === st.tookOpen) return fail("You can't throw the card you just took from the open pile");
     const v = slotMode ? validateDeclare(groups, wildRankOf(st)) : validateShow(groups, wildRankOf(st));
+    if (!v.ok && slotMode) {
+      // Declaring is final: a wrong declaration ends the round with no winner.
+      st.winGroups = groups;
+      st.winSlots = true;
+      st.winner = null;
+      st.wrong = uid;
+      st.wrongReason = v.reason;
+      st.phase = 'ended';
+      addLog(st, `🙈 ${who} made a wrong show`);
+      st.seq = (st.seq || 0) + 1;
+      return { state: st, error: null };
+    }
     if (!v.ok) return fail('Not a valid show yet — ' + v.reason);
     hand.splice(hand.indexOf(move.discard), 1);
     st.open.push(move.discard);
@@ -264,7 +277,7 @@ export function publicView(st) {
     round: st.round, players: st.players, names: st.names, jokers: st.jokers, wild: st.wild,
     turn: st.players[st.turn], phase: st.phase, openTop: st.open[st.open.length - 1] || null,
     openCount: st.open.length, deckCount: st.deck.length, counts, log: st.log.slice(-6),
-    winner: st.winner, wrong: st.wrong || null, seq: st.seq,
+    winner: st.winner, wrong: st.wrong || null, wrongReason: st.wrongReason || null, seq: st.seq,
   };
   if (st.phase === 'ended') {
     const hands = {};
