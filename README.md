@@ -85,7 +85,7 @@ node --test
 2. The host taps **Create room**, then **Share on WhatsApp** (or **Copy link**) to send the invite.
 3. Everyone else opens the link, types their name, and taps **Join**. Everyone can see who has joined.
 4. The host chooses **Jokers ON/OFF** and taps **Start game**. Cards are dealt automatically, and a random player goes first. After that, turns follow the order people joined.
-5. **The table fits on one screen with no scrolling.** It works upright, but turning the phone sideways gives bigger cards.
+5. **The table fits on one screen with no scrolling.** It's designed for phones held upright. Player names are at the top; the deck, open card, SHOW slot and wild joker are in the middle; your hand is at the bottom, with **Sort**, **😀** and **☰** just above it.
 6. **On your turn** (yellow "Your turn!" plus a buzz on Android phones), play with your finger or mouse:
    - **Take a card:** drag it from the **deck** or the **open card** into your hand, or just tap the pile.
    - **Throw:** drag a card onto the **open pile**. You can also tap a card, then tap the open pile. You can't throw back the card you just took from the open pile.
@@ -93,7 +93,7 @@ node --test
      - Valid show: the round ends and everyone sees all the hands.
      - Not valid: only you see what's missing (e.g. "Need a pure life"). There's no penalty, and it's still your turn.
 7. **Arrange cards:** all your groups sit side by side, each with a badge (**Pure life ✓**, **Life with joker ✓**, **Set ✓**, **Not valid**).
-   - Drag a card into another group, or onto **+** to start a new group.
+   - Drag a card into another group, or onto **＋ New group** (it appears while you drag) to start a new group.
    - Tap several cards and press **Group** to put them together.
    - **Sort** keeps your valid groups and sorts the rest by suit.
    - A card you just drew shows up in the blue **New** group.

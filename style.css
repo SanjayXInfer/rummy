@@ -190,13 +190,15 @@ input[type=text]:focus { border-color: var(--gold); box-shadow: 0 0 0 4px rgba(2
 body.in-game { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
 body.in-game main { max-width: none; padding: 0; height: 100%; }
 .game {
-  height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden;
+  height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); overflow: hidden;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  --pw: clamp(46px, min(14vw, 15dvh), 96px);
+  --pw: clamp(38px, min(13vw, 14dvh), 92px);
 }
 .gbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; min-width: 0; }
-.players { flex: 1; display: flex; gap: 6px; min-width: 0; overflow: hidden; }
+.bar2 { display: flex; align-items: center; gap: 6px; padding: 2px 8px; min-width: 0; }
+.bar2 .ticker { flex: 1; min-width: 0; text-align: left; }
+.players { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; min-width: 0; overflow: hidden; }
 .chip {
   flex: 0 1 auto; min-width: 0; background: rgba(0,0,0,.25); border-radius: 999px; padding: 5px 10px; font-size: 14px;
   display: inline-flex; align-items: center; gap: 6px; border: 2px solid rgba(255,255,255,.06);
@@ -210,13 +212,14 @@ body.in-game main { max-width: none; padding: 0; height: 100%; }
 .chip.off { opacity: .5; }
 .iconbtn { flex: none; min-height: 0; width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 20px; background: rgba(255,255,255,.12); color: #fff; box-shadow: none; }
 
-.mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2dvh; min-height: 0; padding: 0 8px; }
+.mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1dvh; min-height: 0; padding: 0 8px; overflow: hidden; }
 .info { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
 .status {
-  position: relative; overflow: hidden; text-align: center; font-weight: 900; font-size: clamp(16px, 3.6dvh, 24px);
-  padding: .45em 1.1em; border-radius: 16px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.07);
+  position: relative; overflow: hidden; text-align: center; font-weight: 900; font-size: clamp(14px, 3dvh, 19px); line-height: 1.2;
+  padding: .3em .9em; border-radius: 999px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.07);
+  white-space: nowrap; max-width: 100%;
 }
-.status small { display: block; font-size: .62em; font-weight: 700; opacity: .85; }
+.status small { font-size: .75em; font-weight: 700; opacity: .85; margin-left: .3em; }
 .status.mine {
   background: linear-gradient(180deg, #ffe27a, var(--gold) 50%, var(--gold-2)); color: #3f2a00;
   animation: pulse 1.6s ease-in-out infinite; animation-delay: var(--phase);
@@ -262,7 +265,7 @@ body.drag-pile .handwrap.over { background: rgba(255,207,63,.18); box-shadow: in
   background: linear-gradient(180deg, transparent, rgba(0,0,0,.18)); transition: background .2s, box-shadow .2s;
   --cw: 56px; --ch: 80px; --ov: -20px;
 }
-.hand { display: flex; flex-wrap: nowrap; justify-content: safe center; max-width: 100%; align-items: flex-end; gap: 8px; min-height: 0; }
+.hand { flex: none; display: flex; flex-wrap: nowrap; justify-content: safe center; max-width: 100%; align-items: flex-end; gap: 8px; min-height: 0; }
 .hand.wrap { flex-wrap: wrap; align-content: flex-end; row-gap: 6px; }
 .hand .muted { margin: auto; text-align: center; }
 .group {
@@ -283,11 +286,14 @@ body.drag-pile .handwrap.over { background: rgba(255,207,63,.18); box-shadow: in
 .badge.set, .badge.jokers { background: linear-gradient(180deg, #33c172, var(--ok)); }
 .badge.loose { background: #29b6f6; }
 .newzone {
-  flex: none; align-self: stretch; width: 26px; margin-top: calc(var(--ch) * .17); border: 2px dashed rgba(255,255,255,.25); border-radius: 10px;
-  display: flex; align-items: center; justify-content: center; font-size: 18px; opacity: .6; transition: all .2s;
+  position: absolute; right: 10px; top: -4px; z-index: 6; display: none; align-items: center; gap: 4px;
+  padding: 10px 16px; border-radius: 999px; border: 2px dashed rgba(255,255,255,.7); background: rgba(0,0,0,.55);
+  font-size: 15px; font-weight: 800; transition: background .2s, border-color .2s;
 }
-body.drag-card .newzone { width: 44px; opacity: 1; border-color: rgba(255,255,255,.6); }
+body.drag-card .newzone { display: flex; animation: popIn .2s var(--ease); }
+@keyframes popIn { from { transform: scale(.6); opacity: 0; } }
 .tools { position: absolute; right: 8px; top: 4px; display: flex; gap: 6px; }
+.gbar .pill { flex: none; }
 .pill { min-height: 0; padding: 6px 14px; font-size: 14px; border-radius: 999px; box-shadow: 0 2px 0 #b9c0c6, 0 4px 10px rgba(0,0,0,.2); }
 .hand .card {
   width: var(--cw); height: var(--ch); padding: calc(var(--cw) * .06) 0 0 calc(var(--cw) * .09); touch-action: none;
@@ -310,8 +316,9 @@ body.drag-card .newzone { width: 44px; opacity: 1; border-color: rgba(255,255,25
 /* landscape phones: status beside the piles to save height */
 @media (orientation: landscape) and (max-height: 560px) {
   .mid { flex-direction: row; gap: 4vw; }
-  .info { max-width: 38vw; }
-  .status { font-size: clamp(15px, 4.6dvh, 22px); }
+  .info { max-width: 34vw; }
+  .status { font-size: clamp(13px, 4dvh, 18px); white-space: normal; }
+  .status small { display: block; margin: 0; }
   .handwrap { height: 44dvh; }
 }
 
@@ -347,9 +354,9 @@ body.drag-card .newzone { width: 44px; opacity: 1; border-color: rgba(255,255,25
 .mini .card.joker .r { font-size: calc(var(--mw) * .15); }
 .mini .badge { font-size: 9px; }
 .tray {
-  position: fixed; top: 52px; right: 8px; z-index: 55; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+  position: fixed; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: 96vw; top: 30%; z-index: 55; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
   background: rgba(10, 40, 26, .95); border: 1px solid rgba(255,255,255,.15); border-radius: 18px; padding: 8px;
-  box-shadow: 0 14px 40px rgba(0,0,0,.5); animation: trayIn .22s var(--ease); transform-origin: top right;
+  box-shadow: 0 14px 40px rgba(0,0,0,.5); animation: trayIn .22s var(--ease); transform-origin: center;
 }
 @keyframes trayIn { from { opacity: 0; transform: scale(.7); } }
 .rx { min-height: 0; padding: 6px 4px; flex-direction: column; gap: 0; background: rgba(255,255,255,.08); color: #fff; box-shadow: none; border-radius: 12px; }
@@ -369,6 +376,31 @@ body.drag-card .newzone { width: 44px; opacity: 1; border-color: rgba(255,255,25
 
 /* portrait: let name chips wrap instead of truncating */
 @media (orientation: portrait) {
+  .game { --pw: clamp(46px, min(18vw, 11dvh), 96px); }
+  .mid { gap: 1.6dvh; }
+  .status { font-size: clamp(15px, 2.6dvh, 20px); }
+  .handwrap { height: clamp(150px, 50dvh, 470px); }
   .players { flex-wrap: wrap; }
   .chip { padding: 4px 9px; font-size: 13px; gap: 5px; }
 }
+
+/* very short screens (phone sideways with browser bars): drop the extra lines */
+@media (max-height: 340px) {
+  .ticker { display: none; }
+  .gbar { padding-top: 3px; }
+  .iconbtn { width: 34px; height: 34px; font-size: 17px; }
+}
+
+/* upright phone: suggest turning sideways (hidden once sideways or dismissed) */
+.rotate { display: none; }
+@media (orientation: portrait) and (max-width: 600px) {
+  .rotate {
+    position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 30%, #1b8a5a, #063522); animation: fadeIn .3s ease;
+  }
+  .rotate b { font-size: 24px; }
+  .rotate span { opacity: .8; }
+  .rotate .btn-gold { width: min(280px, 90%); }
+  .rotate .phone { font-size: 70px; animation: turn 2.2s var(--ease) infinite; }
+}
+@keyframes turn { 0%, 25% { transform: rotate(0); } 55%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }

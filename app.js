@@ -29,6 +29,7 @@ const S = {
   arr: null, arrKey: null, selected: new Set(), fresh: new Set(),
   pending: 0, seenNotice: undefined, lastTurnMine: false, dragging: false, dirty: false,
   screen: 'loading', busy: false,
+  upright: false,
   hidden: new Set(), flyFrom: null, menu: false, tray: false, reactAt: undefined, reactCool: 0,
 };
 
@@ -92,6 +93,7 @@ async function boot() {
     updateBanner();
   });
   setInterval(updateBanner, 1000);
+  S.upright = store.get('upright') === '1';
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && S.code) keepAwake();
   });
@@ -348,6 +350,14 @@ const actions = {
   },
   home: () => { S.screen = 'home'; render(); },
   menu: () => { S.menu = !S.menu; S.tray = false; render(); },
+  upright: () => { S.upright = true; store.set('upright', '1'); render(); },
+  landscape: async () => {
+    // Android: full screen + lock sideways. iPhone: just rotate the phone.
+    try {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      await screen.orientation.lock('landscape');
+    } catch (e) { hint('Please turn your phone sideways'); }
+  },
   tray: () => { S.tray = !S.tray; render(); },
   react: (el) => {
     S.tray = false;
@@ -673,8 +683,8 @@ function statusHtml() {
   const p = S.pub;
   if (!p.players.includes(S.uid)) return `<div class="status" data-k="turn">${esc(nameOf(p.turn))}'s turn<small>You'll get cards next round</small></div>`;
   if (myTurn()) {
-    const sub = p.phase === 'draw' ? 'Drag a card from the deck or open pile into your hand' : 'Drag a card onto the open pile — or onto SHOW to finish';
-    return `<div class="status mine" data-k="turn">Your turn!<small>${sub}</small></div>`;
+    const sub = p.phase === 'draw' ? 'Take a card ↓' : 'Throw a card or SHOW';
+    return `<div class="status mine" data-k="turn">Your turn! <small>${sub}</small></div>`;
   }
   return `<div class="status" data-k="turn">${esc(nameOf(p.turn))}'s turn<small>${p.phase === 'draw' ? 'picking a card…' : 'throwing a card…'}</small></div>`;
 }
@@ -696,7 +706,7 @@ function handView() {
   const looseHtml = loose.length
     ? `<div class="group loose" data-drop="loose"><div class="cards">${loose.map(handCard).join('')}</div><span class="badge loose">New</span></div>`
     : '';
-  return `<div class="hand">${groups.map((g) => groupHtml(g, S.arr.groups.indexOf(g) >= 0 ? S.arr.groups.indexOf(g) : 0)).join('')}${looseHtml}<div class="newzone" data-drop="new"><span>+</span></div></div>`;
+  return `<div class="hand">${groups.map((g) => groupHtml(g, S.arr.groups.indexOf(g) >= 0 ? S.arr.groups.indexOf(g) : 0)).join('')}${looseHtml}<div class="newzone" data-drop="new">＋ New group</div></div>`;
 }
 
 function resultView() {
@@ -741,12 +751,10 @@ function gameView() {
   return `<div class="game">
     <header class="gbar">
       <div class="players">${playerChips()}</div>
-      <button class="iconbtn" data-act="tray" aria-label="Reactions">😀</button>
-      <button class="iconbtn" data-act="menu" aria-label="Menu">☰</button>
     </header>
     ${S.tray ? `<div class="tray">${REACTIONS.map(([e, t], i) => `<button class="rx" data-act="react" data-e="${i}"><span>${e}</span><small>${t}</small></button>`).join('')}</div>` : ''}
     <section class="mid">
-      <div class="info">${statusHtml()}<div class="ticker">${esc(last)}</div></div>
+      <div class="info">${statusHtml()}</div>
       <div class="piles">
         <div class="pile ${draw ? 'live' : ''}" data-pile="deck"><div class="card back" data-k="deck"></div><span>Deck ${p.deckCount}</span></div>
         <div class="pile ${draw ? 'live' : ''} ${thr ? 'target' : ''}" data-pile="open" data-drop="throw">${cardHtml(p.openTop, { key: true })}<span>Open</span></div>
@@ -754,12 +762,19 @@ function gameView() {
         ${wild}
       </div>
     </section>
+    <div class="bar2">
+      <div class="ticker">${esc(last)}</div>
+      ${playing ? `${S.selected.size >= 2 ? '<button class="pill" data-act="group">Group</button>' : ''}<button class="pill" data-act="sort">Sort</button>` : ''}
+      <button class="iconbtn" data-act="tray" aria-label="Reactions">😀</button>
+      <button class="iconbtn" data-act="menu" aria-label="Menu">☰</button>
+    </div>
     <section class="handwrap">
       ${playing ? handView() : '<div class="hand"><p class="muted">You joined during this round — you will be dealt in next round.</p></div>'}
-      ${playing ? `<div class="tools">${S.selected.size >= 2 ? '<button class="pill" data-act="group">Group</button>' : ''}<button class="pill" data-act="sort">Sort</button></div>` : ''}
     </section>
     ${p.phase === 'ended' ? resultView() : ''}
     ${S.menu ? menuView() : ''}
+    ${!S.upright ? `<div class="rotate"><div class="phone">📱</div><b>Turn your phone sideways</b><span>All your cards fit side by side</span>
+      <button class="btn-gold" data-act="landscape">Play sideways</button><button class="btn-ghost btn-small" data-act="upright">Keep upright</button></div>` : ''}
   </div>`;
 }
 
@@ -777,17 +792,17 @@ function fitHand() {
     const ch = cw * 1.42;
     if (rows * (ch * 1.2 + 24) > H) return false;
     const rn = Math.ceil(n / rows), rg = Math.ceil(g / rows);
-    const v = (W - 34 - rg * (cw + 16)) / Math.max(1, rn - rg);
+    const v = (W - 4 - rg * (cw + 16)) / Math.max(1, rn - rg);
     return v >= cw * 0.42;
   };
   const best = (rows) => { let cw = 120; while (cw > 30 && !fits(cw, rows)) cw -= 1; return cw; };
-  const one = best(1), two = best(2);
-  const rows = two > one * 1.25 ? 2 : 1;
-  let cw = rows === 2 ? two : one;
-  hand.classList.toggle('wrap', rows === 2);
+  // Fewer rows is easier to read; take more rows only for clearly bigger cards.
+  let rows = 1, cw = best(1);
+  for (const r of [2, 3]) { const c = best(r); if (c > cw * 1.18) { rows = r; cw = c; } }
+  hand.classList.toggle('wrap', rows > 1);
   const apply = () => {
     const rn = Math.ceil(n / rows), rg = Math.ceil(g / rows);
-    let v = (W - 34 - rg * (cw + 16)) / Math.max(1, rn - rg);
+    let v = (W - 4 - rg * (cw + 16)) / Math.max(1, rn - rg);
     v = Math.max(cw * 0.3, Math.min(v, cw * 0.62));
     hand.style.setProperty('--cw', cw + 'px');
     hand.style.setProperty('--ch', cw * 1.42 + 'px');
@@ -796,10 +811,12 @@ function fitHand() {
   apply();
   // Centered content can spill on both sides, so measure the actual rows.
   const overflow = () => {
-    const kids = [...hand.children];
+    const kids = [...hand.children].filter((k) => !k.classList.contains('newzone'));
     const hr = hand.getBoundingClientRect();
-    return kids.some((k) => { const r = k.getBoundingClientRect(); return r.left < hr.left - 1 || r.right > hr.right + 1; })
-      || hand.scrollHeight > wrap.clientHeight;
+    const wr = wrap.getBoundingClientRect();
+    return kids.some((k) => { const r = k.getBoundingClientRect(); return r.left < hr.left - 1 || r.right > hr.right + 1 || r.top < wr.top - 1 || r.bottom > wr.bottom + 1; })
+      || hand.scrollHeight > wrap.clientHeight
+      || [...hand.querySelectorAll('.card')].some((c) => { const r = c.getBoundingClientRect(), w = wrap.getBoundingClientRect(); return r.top < w.top - 1 || r.bottom > w.bottom + 1; });
   };
   for (let i = 0; i < 25 && overflow(); i++) {
     cw *= 0.94;
