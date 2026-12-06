@@ -1,0 +1,121 @@
+# 🃏 Family Rummy
+
+A small 13-card Indian Rummy game for 2–6 players on phones and laptops. It runs on GitHub Pages and syncs through Firebase Realtime Database (free Spark plan). You don't need a server of your own.
+
+| File | What it does |
+|---|---|
+| `index.html`, `style.css` | Page and styles. Cards are drawn with CSS and Unicode suits. |
+| `rules.js` | Pure game logic: deck, groups, show check, turn engine. No DOM or network code. |
+| `rules.test.js` | Unit tests for the rules (`node --test`). |
+| `net.js` | Firebase: anonymous sign-in, rooms, presence, and the **host** that runs the game. |
+| `app.js` | The user interface. |
+| `firebase-config.js` | Your Firebase settings (you paste these in). |
+| `database.rules.json` | Security rules. They keep each hand private. |
+
+## How it works
+
+- The room creator's browser is the **host**. It is the only place that holds the deck. It shuffles, deals, checks every move and show, and saves the state to Firebase, so a refreshed host tab picks the game back up.
+- Other players only write *intents* (take from deck, throw 7♥, show with these groups) to `rooms/{code}/moves`. The host processes them in order.
+- Each hand is stored at `rooms/{code}/hands/{uid}` and only that player can read it. Only the host can write hands or game state.
+- Every device signs in anonymously, and Firebase remembers that device's uid. If a player reopens the same link, they get their seat and hand back.
+- A room is deleted when the host taps **End room**, or by the next visitor once it has been idle for over an hour. (The host's open tab keeps the room alive.)
+
+---
+
+## One-time setup
+
+### A. Firebase (about 10 minutes)
+
+1. Go to **https://console.firebase.google.com** and sign in with your Google account.
+2. Click **Create a project** (or **Add project**). Name it `family-rummy` and click **Continue**. Turn **Google Analytics** off, click **Create project**, then click **Continue**.
+3. **Create the database.** In the left menu, open **Build → Realtime Database** and click **Create Database**.
+   - Location: **Singapore (asia-southeast1)**. Click **Next**.
+   - Choose **Start in locked mode** and click **Enable**.
+4. **Paste the security rules.** Still in Realtime Database, open the **Rules** tab. Delete everything in the editor, paste the whole contents of `database.rules.json`, and click **Publish**.
+5. **Turn on anonymous sign-in.** Open **Build → Authentication** and click **Get started**. On the **Sign-in method** tab, click **Anonymous**, switch **Enable** on, and click **Save**.
+6. **Register the web app.** Click the ⚙ gear next to **Project Overview**, then **Project settings**. Under **Your apps**, click the **Web** icon `</>`.
+   - App nickname: `rummy-web`. Leave **Firebase Hosting** unticked. Click **Register app**.
+   - You'll see a `const firebaseConfig = { ... }` block. Copy its values into `firebase-config.js` in this folder, replacing the `PASTE…` placeholders. Click **Continue to console**.
+   - Check that `databaseURL` is filled in. It looks like `https://family-rummy-xxxx-default-rtdb.asia-southeast1.firebasedatabase.app`. If it's missing, copy it from the top of the **Realtime Database → Data** tab.
+7. **Authorize your GitHub Pages domain.** Open **Authentication → Settings → Authorized domains** and click **Add domain**. Enter `YOUR-GITHUB-USERNAME.github.io` and click **Add**. (`localhost` is already listed.)
+
+> The values in `firebase-config.js` are not secret. Every Firebase web app ships them to the browser, and the security rules protect the data.
+
+### B. GitHub Pages
+
+1. On **https://github.com**, click **+ → New repository**. Name it `rummy`, make it **Public**, and click **Create repository**.
+2. Push this folder from a terminal opened inside it:
+   ```sh
+   git init
+   git add .
+   git commit -m "Family Rummy"
+   git branch -M main
+   git remote add origin https://github.com/YOUR-GITHUB-USERNAME/rummy.git
+   git push -u origin main
+   ```
+   If you'd rather not use a terminal, use **uploading an existing file** on the new repo page, drag in all the files, and click **Commit changes**.
+3. In the repo, open **Settings → Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**. Set **Branch** to **main** and folder **/ (root)**, then click **Save**.
+4. Wait 1–2 minutes and refresh the Pages settings. Your game is at **`https://YOUR-GITHUB-USERNAME.github.io/rummy/`**.
+
+---
+
+## Run locally
+
+ES modules need a web server, so opening the file directly won't work.
+
+```sh
+npx serve .
+```
+
+Then open http://localhost:3000.
+
+Run the rules tests with Node 18 or newer:
+
+```sh
+node --test
+```
+
+**Testing several players on one computer:** add `?player=2`, `?player=3` and so on to the address. Each number gets its own identity in the same browser, for example `http://localhost:3000/?player=2&room=ABCD`.
+
+---
+
+## How to play
+
+1. Open the game and type your name. Your device remembers it.
+2. The host taps **Create room**, then **Share on WhatsApp** (or **Copy link**) to send the invite.
+3. Everyone else opens the link, types their name, and taps **Join**. Everyone can see who has joined.
+4. The host chooses **Jokers ON/OFF** and taps **Start game**. Cards are dealt automatically, and a random player goes first. After that, turns follow the order people joined.
+5. **On your turn** (big yellow "Your turn!" banner, plus a buzz on Android phones):
+   - Tap **Take from deck** or **Take open card**.
+   - Tap one card, then **Throw selected card**. You can't throw back the card you just took from the open pile.
+6. **Arranging cards:** tap cards to select them (they lift up).
+   - **Make group** puts the selected cards into a new group.
+   - **⬇ Add here** moves the selected cards into that group.
+   - **Ungroup** sends the selected cards back to "Not grouped".
+   - **Sort** keeps your valid groups and sorts the rest by suit.
+   - On a laptop you can also drag cards between groups.
+   - Each group shows a badge: **Pure life ✓**, **Life with joker ✓**, **Set ✓**, or **Not valid**.
+7. **Show:** after taking a card, tap the card you want to throw as your 14th, then tap **Show**.
+   - If the show is valid, the round ends and everyone sees all the hands.
+   - If not, only you see what's missing (for example "Need a pure life"). There's no penalty, and it's still your turn.
+8. Tap **Play again** to deal a new round. Anyone who joined in the meantime is dealt in.
+
+### Rules used
+
+- 13 cards each. One deck for 2 players; two decks for 3–6 players.
+- One open card starts the open pile. If the closed deck runs out, the open pile is reshuffled into it, except its top card.
+- **Jokers ON:** each deck adds 2 printed jokers, and a random face-up card sets the **wild joker** rank (marked ★). Every card of that rank, in any suit, is a joker. **Jokers OFF:** there are no wild cards.
+- **Life (sequence):** 3 or more cards of the same suit in a row. Ace can be low (A-2-3) or high (Q-K-A), but K-A-2 doesn't count.
+- **Pure life:** no joker is used as a substitute. A wild-rank card sitting in its natural place still counts as pure (4♥ 5♥ 6♥ when 5s are wild).
+- **Set:** 3 or 4 cards of the same rank, all in different suits (two 7♥ from two decks don't count). Jokers may substitute.
+- A group made only of jokers is valid filler, but it never counts as a life.
+- **Valid show:** all 13 cards in valid groups, with at least two lives, and at least one of them pure. With jokers off, every life is pure anyway.
+- There's no scoring, no drop, and no penalties.
+
+## Troubleshooting
+
+- **"Almost ready!" message:** `firebase-config.js` still has the placeholders.
+- **"Waiting for host…":** the host's tab is closed or offline. Moves wait in the queue and are processed when the host is back.
+- **"Reconnecting…":** this device lost its connection. It resumes on its own.
+- **Stuck after a Firebase change:** check that the rules from `database.rules.json` were **published** and that **Anonymous** sign-in is enabled.
+- **Keep the host tab open:** the host's laptop tab runs the game. If it's closed, nobody can move until it's opened again (same browser, same link).
