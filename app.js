@@ -16,6 +16,10 @@ const store = {
   del: (k) => localStorage.removeItem(LS(k)),
 };
 
+const REACTIONS = [
+  ['😂', 'Haha!'], ['😜', 'Too slow!'], ['😎', 'Easy!'], ['🏆', 'I win!'], ['🤞', 'Come on…'],
+  ['😭', 'Noooo'], ['😡', 'Grrr'], ['🙏', 'Please!'], ['🔥', 'On fire!'], ['👏', 'Well played'],
+];
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const EASE = 'cubic-bezier(.22,.9,.26,1)';
 
@@ -25,6 +29,7 @@ const S = {
   arr: null, arrKey: null, selected: new Set(), fresh: new Set(),
   pending: 0, seenNotice: undefined, lastTurnMine: false, dragging: false, dirty: false,
   screen: 'loading', busy: false,
+  hidden: new Set(), flyFrom: null, menu: false, tray: false, reactAt: undefined, reactCool: 0,
 };
 
 // ---------- helpers ----------
@@ -58,7 +63,7 @@ function toast(text, bad = false, ms = 3500) {
 function cardHtml(c, { cls = '', drag = false, key = false } = {}) {
   if (!c) return `<div class="card empty ${cls}"></div>`;
   const w = wildRank();
-  const attrs = (drag ? ` data-card="${c}" draggable="true"` : '') + (drag || key ? ` data-k="c:${c}"` : '');
+  const attrs = (drag ? ` data-card="${c}"` : '') + (drag || key ? ` data-k="c:${c}"` : '');
   if (R.isPrinted(c)) {
     return `<div class="card joker ${cls}"${attrs}><span class="r">J<br>O<br>K<br>E<br>R</span><span class="big">★</span></div>`;
   }
@@ -157,6 +162,7 @@ function leave(goHome = true) {
   params.delete('room');
   releaseAwake();
   S.screen = goHome ? 'home' : 'gone';
+  S.menu = false;
   render();
 }
 
@@ -188,13 +194,19 @@ async function onData(key, val) {
   } else if (key === 'pub') {
     const prev = S.pub;
     S.pub = val;
-    if (val && (!prev || prev.seq !== val.seq || prev.round !== val.round)) S.pending = 0;
+    if (val && (!prev || prev.seq !== val.seq || prev.round !== val.round)) { S.pending = 0; S.hidden.clear(); }
     if (val && prev && prev.round !== val.round) S.selected.clear();
     const mine = myTurn();
     if (mine && !S.lastTurnMine && val.phase === 'draw') {
       if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
     }
     S.lastTurnMine = mine;
+    const rx = val && val.react;
+    if (S.reactAt === undefined) S.reactAt = rx ? rx.at : 0;
+    else if (rx && rx.at !== S.reactAt) {
+      S.reactAt = rx.at;
+      setTimeout(() => showReaction(rx.uid, rx.e), 30);
+    }
     document.title = mine ? '▶ Your turn — Rummy' : 'Family Rummy';
     syncArrangement();
   } else if (key === 'hand') {
@@ -204,6 +216,7 @@ async function onData(key, val) {
     else if (n && n.at !== S.seenNotice) {
       S.seenNotice = n.at;
       S.pending = 0;
+      S.hidden.clear();
       S.shake = true;
       toast(n.text, true, 5000);
     }
@@ -224,6 +237,7 @@ function saveArr() {
 
 function syncArrangement() {
   if (!S.pub || !S.hand) return;
+  if (S.hand.round && S.hand.round !== S.pub.round) return; // new round's cards haven't arrived yet
   const key = `arr.${S.code}.${S.pub.round}`;
   if (S.arrKey !== key) {
     S.arrKey = key;
@@ -240,8 +254,10 @@ function syncArrangement() {
   const groups = ((S.arr && S.arr.groups) || []).map((g) => g.filter(keep)).filter((g) => g.length);
   const loose = ((S.arr && S.arr.loose) || []).filter(keep);
   const extra = cards.filter((c) => !placed.has(c));
-  if (!placed.size) {
+  if (!placed.size || extra.length > 1) {
+    // Fresh deal (a turn only ever adds one card): start from a tidy suit sort.
     S.arr = { groups: R.suitGroups(cards, wildRank()), loose: [] };
+    S.fresh.clear();
   } else {
     S.arr = { groups, loose: loose.concat(extra) };
     if (extra.length) S.fresh = new Set(extra);
@@ -331,45 +347,54 @@ const actions = {
     await Net.endRoom(code).catch((e) => toast(e.message, true));
   },
   home: () => { S.screen = 'home'; render(); },
-  deck: () => myTurn() && S.pub.phase === 'draw' && send({ type: 'draw', src: 'deck' }),
-  open: () => myTurn() && S.pub.phase === 'draw' && send({ type: 'draw', src: 'open' }),
-  throw: () => {
-    const c = selectedOne('throw');
-    if (c) send({ type: 'discard', card: c });
-  },
-  show: () => {
-    const c = selectedOne('throw as your 14th card — then tap Show');
-    if (!c) return;
-    const strip = (g) => g.filter((x) => x !== c);
-    const groups = S.arr.groups.map(strip).filter((g) => g.length);
-    const loose = strip(S.arr.loose);
-    if (loose.length) groups.push(loose);
-    toast('Checking your show…');
-    send({ type: 'show', groups, discard: c });
-  },
-  card: (el) => {
-    const c = el.dataset.card;
-    if (S.selected.has(c)) S.selected.delete(c);
-    else S.selected.add(c);
-    S.fresh.delete(c);
+  menu: () => { S.menu = !S.menu; S.tray = false; render(); },
+  tray: () => { S.tray = !S.tray; render(); },
+  react: (el) => {
+    S.tray = false;
     render();
+    if (Date.now() < S.reactCool) return;
+    S.reactCool = Date.now() + 1500;
+    Net.sendMove(S.code, { type: 'react', e: Number(el.dataset.e) }).catch(() => {});
   },
   group: () => {
-    if (!S.selected.size) return toast('Tap cards to select them first', true);
+    if (S.selected.size < 2) return toast('Tap 2 or more cards first');
     moveCards([...S.selected], 'new');
   },
-  ungroup: () => {
-    if (!S.selected.size) return toast('Tap cards to select them first', true);
-    moveCards([...S.selected], 'loose');
-  },
-  addto: (el) => moveCards([...S.selected], el.dataset.g === 'loose' ? 'loose' : Number(el.dataset.g)),
   sort: () => sortHand(),
 };
 
+const canDraw = () => myTurn() && S.pub.phase === 'draw' && !S.pending;
+const canThrow = () => myTurn() && S.pub.phase === 'discard' && !S.pending;
+function hint(text) { toast(text, false, 2600); }
+
+function drawFrom(src) {
+  if (!canDraw()) return hint(myTurn() ? 'You already have your card — now throw one' : `Wait for your turn`);
+  if (src === 'open' && !S.pub.openTop) return;
+  send({ type: 'draw', src });
+}
+function throwCard(c) {
+  if (!canThrow()) return hint(myTurn() ? 'Take a card first' : 'Wait for your turn');
+  S.hidden.add(c);
+  S.selected.delete(c);
+  send({ type: 'discard', card: c });
+}
+function showWith(c) {
+  if (!canThrow()) return hint(myTurn() ? 'Take a card first, then Show' : 'Wait for your turn');
+  const strip = (g) => g.filter((x) => x !== c);
+  const groups = S.arr.groups.map(strip).filter((g) => g.length);
+  const loose = strip(S.arr.loose);
+  if (loose.length) groups.push(loose);
+  S.hidden.add(c);
+  S.selected.delete(c);
+  toast('Checking your show…');
+  send({ type: 'show', groups, discard: c });
+}
+
 $app.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-act], [data-card]');
+  const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
-  const act = el.dataset.act || 'card';
+  if (el.classList.contains('overlay') && e.target !== el) return; // taps inside the sheet don't close it
+  const act = el.dataset.act;
   if (actions[act]) actions[act](el);
 });
 $app.addEventListener('keydown', (e) => {
@@ -377,37 +402,157 @@ $app.addEventListener('keydown', (e) => {
   if (e.target.id === 'code' || (e.target.id === 'name' && params.get('room'))) enterRoom(false);
 });
 
-// Drag and drop (computer). Dragging a selected card moves all selected cards.
-$app.addEventListener('dragstart', (e) => {
-  const c = e.target.closest && e.target.closest('[data-card]');
-  if (!c) return;
-  const ids = S.selected.has(c.dataset.card) ? [...S.selected] : [c.dataset.card];
-  e.dataTransfer.setData('text/plain', JSON.stringify(ids));
-  e.dataTransfer.effectAllowed = 'move';
+// ---------- gestures: drag with finger or mouse; tap to select ----------
+let G = null;
+
+$app.addEventListener('pointerdown', (e) => {
+  if (e.button > 0 || G) return;
+  const card = e.target.closest('.hand [data-card]');
+  const pile = e.target.closest('[data-pile]');
+  if (!card && !pile) return;
+  G = { id: card && card.dataset.card, pile: pile && pile.dataset.pile, el: card || pile.querySelector('.card'), x0: e.clientX, y0: e.clientY, pid: e.pointerId, started: false };
+});
+addEventListener('pointermove', (e) => {
+  if (!G || e.pointerId !== G.pid) return;
+  if (!G.started) {
+    if (Math.hypot(e.clientX - G.x0, e.clientY - G.y0) < 8) return;
+    if (!startDrag(e)) { G = null; return; }
+  }
+  e.preventDefault();
+  moveDrag(e.clientX, e.clientY);
+}, { passive: false });
+addEventListener('pointerup', (e) => {
+  if (!G || e.pointerId !== G.pid) return;
+  const g = G;
+  G = null;
+  if (g.started) endDrag(g, e.clientX, e.clientY);
+  else tap(g);
+});
+addEventListener('pointercancel', () => {
+  if (G && G.started) endDrag(G, -1, -1);
+  G = null;
+});
+
+function tap(g) {
+  if (g.id) {
+    if (S.selected.has(g.id)) S.selected.delete(g.id);
+    else S.selected.add(g.id);
+    S.fresh.delete(g.id);
+    return render();
+  }
+  const one = S.selected.size === 1 ? [...S.selected][0] : null;
+  if (g.pile === 'deck') drawFrom('deck');
+  else if (g.pile === 'open') {
+    if (canDraw()) drawFrom('open');
+    else if (canThrow() && one) throwCard(one);
+    else if (canThrow()) hint('Drag a card here to throw it');
+    else drawFrom('open');
+  } else if (g.pile === 'show') {
+    if (canThrow() && one) showWith(one);
+    else hint(canThrow() ? 'Drag your last card here to Show' : 'Show after you take a card');
+  }
+}
+
+function startDrag(e) {
+  if (g_isPile() && !(G.pile === 'deck' || G.pile === 'open')) return false;
+  if (G.pile && !canDraw()) { drawFrom(G.pile); return false; }
+  G.ids = G.id ? (S.selected.has(G.id) && S.selected.size > 1 ? orderedSelected() : [G.id]) : [];
+  const r = G.el.getBoundingClientRect();
+  G.rect = r;
+  G.offX = G.x0 - r.left;
+  G.offY = G.y0 - r.top;
+  G.lastX = e.clientX;
+  const gh = document.createElement('div');
+  gh.className = 'dragghost ' + (G.pile ? 'pile' : 'hand');
+  const cs = getComputedStyle(G.el);
+  for (const v of ['--cw', '--ch', '--pw']) gh.style.setProperty(v, cs.getPropertyValue(v));
+  gh.innerHTML = G.el.outerHTML + (G.ids.length > 1 ? `<span class="count">${G.ids.length}</span>` : '');
+  Object.assign(gh.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  document.body.appendChild(gh);
+  G.ghost = gh;
+  G.started = true;
   S.dragging = true;
-});
-$app.addEventListener('dragend', () => {
-  S.dragging = false;
-  if (S.dirty) render();
-});
-$app.addEventListener('dragover', (e) => {
-  const z = e.target.closest('[data-drop]');
-  if (!z) return;
-  e.preventDefault();
-  document.querySelectorAll('.over').forEach((x) => x !== z && x.classList.remove('over'));
-  z.classList.add('over');
-});
-$app.addEventListener('drop', (e) => {
-  const z = e.target.closest('[data-drop]');
-  if (!z) return;
-  e.preventDefault();
-  S.dragging = false;
-  let ids;
-  try { ids = JSON.parse(e.dataTransfer.getData('text/plain')); } catch (err) { return; }
-  const before = e.target.closest('[data-card]');
+  for (const id of G.ids) $app.querySelector(`[data-card="${id}"]`)?.classList.add('lifted');
+  document.body.classList.add('dragging', G.pile ? 'drag-pile' : 'drag-card');
+  if (G.id && G.ids.length === 1 && canThrow()) document.body.classList.add('can-throw');
+  if (navigator.vibrate) navigator.vibrate(8);
+  return true;
+}
+function g_isPile() { return !!G.pile; }
+function orderedSelected() {
+  return [...S.arr.groups.flat(), ...S.arr.loose].filter((c) => S.selected.has(c));
+}
+
+// Which drop target is under the pointer, and what dropping there would do.
+function zoneAt(g, x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  if (g.pile) {
+    const w = el.closest('.handwrap');
+    return w ? { kind: 'draw', z: w } : null;
+  }
+  const z = el.closest('[data-drop]');
+  if (!z) return null;
   const d = z.dataset.drop;
-  moveCards(ids, d === 'loose' || d === 'new' ? d : Number(d), before && before.dataset.card);
-});
+  if (d === 'throw' || d === 'show') return document.body.classList.contains('can-throw') ? { kind: d, z } : null;
+  if (d === 'new' || d === 'loose' || d.startsWith('g:')) return { kind: 'move', z, dest: d };
+  return null;
+}
+
+function moveDrag(x, y) {
+  const g = G;
+  const tilt = Math.max(-14, Math.min(14, (x - g.lastX) * 1.2));
+  g.lastX = x;
+  g.ghost.style.transform = `translate(${x - g.offX - g.rect.left}px, ${y - g.offY - g.rect.top}px) rotate(${tilt}deg) scale(1.1)`;
+  const zone = zoneAt(g, x, y);
+  const z = zone && zone.z;
+  if (g.overEl !== z) {
+    if (g.overEl) g.overEl.classList.remove('over');
+    if (z) z.classList.add('over');
+    g.overEl = z;
+  }
+}
+
+function insertPoint(z, x, ids) {
+  const cards = [...z.querySelectorAll('[data-card]')].filter((c) => !ids.includes(c.dataset.card));
+  for (let i = 0; i < cards.length; i++) {
+    const r = cards[i].getBoundingClientRect();
+    const next = cards[i + 1] ? cards[i + 1].getBoundingClientRect().left : r.right;
+    if (x < r.left + (next - r.left) / 2) return cards[i].dataset.card;
+  }
+  return null;
+}
+
+function endDrag(g, x, y) {
+  const zone = x < 0 ? null : zoneAt(g, x, y);
+  const rect = g.ghost.getBoundingClientRect();
+  if (g.overEl) g.overEl.classList.remove('over');
+  document.body.classList.remove('dragging', 'drag-pile', 'drag-card', 'can-throw');
+  S.dragging = false;
+  if (!zone) {
+    // Nothing there: the card glides back home.
+    const back = g.rect;
+    g.ghost.animate([{ transform: g.ghost.style.transform }, { transform: `translate(${back.left - g.rect.left}px, ${back.top - g.rect.top}px)` }], { duration: 260, easing: EASE })
+      .onfinish = () => { g.ghost.remove(); $app.querySelectorAll('.lifted').forEach((c) => c.classList.remove('lifted')); };
+    if (S.dirty) render();
+    return;
+  }
+  g.ghost.remove();
+  S.flyFrom = { ids: new Set(g.pile === 'open' ? [S.pub.openTop] : g.ids), deck: g.pile === 'deck', rect, at: Date.now() };
+  if (zone.kind === 'draw') drawFrom(g.pile);
+  else if (zone.kind === 'throw') throwCard(g.id);
+  else if (zone.kind === 'show') showWith(g.id);
+  else {
+    const d = zone.dest;
+    const dest = d === 'new' || d === 'loose' ? d : Number(d.slice(2));
+    moveCards(g.ids, dest, d === 'new' ? null : insertPoint(zone.z, x, g.ids));
+    return;
+  }
+  render();
+}
+
+addEventListener('resize', () => { if (S.screen === 'game') fitHand(); });
+$app.addEventListener('dragstart', (e) => e.preventDefault()); // we do our own dragging
 
 // ---------- banners & wake lock ----------
 function updateBanner() {
@@ -444,7 +589,9 @@ function render() {
   const f = { home: homeView, lobby: lobbyView, game: gameView, gone: goneView }[S.screen];
   // Keep looping animations in phase across re-renders.
   $app.style.setProperty('--phase', `-${Date.now() % 1600}ms`);
+  document.body.classList.toggle('in-game', S.screen === 'game');
   $app.innerHTML = f ? f() : '<div class="loader"><div class="card back"></div><p class="muted">Connecting…</p></div>';
+  if (S.screen === 'game') fitHand();
   if (before) animateChanges(before, prev, screenChanged);
   lastRendered = { screen: S.screen, pub: S.pub };
   S.shake = false;
@@ -501,7 +648,7 @@ function lobbyView() {
     ? `<div class="toggle"><span>Jokers</span><button class="switch ${jokers ? 'on' : ''}" data-act="jokers">${jokers ? 'ON' : 'OFF'}</button></div>
        <button class="btn-gold" data-act="start" ${ids.length < 2 || ids.length > 6 || S.pending ? 'disabled' : ''}>${ids.length < 2 ? 'Waiting for players…' : 'Start game'}</button>`
     : `<p class="center">Jokers: <b>${jokers ? 'ON' : 'OFF'}</b></p><p class="center muted">Waiting for ${esc(nameOf(S.meta.host))} to start…</p>`;
-  return `<div class="topbar"><span>🃏 Family Rummy</span><button class="btn-ghost btn-small" data-act="${isHost() ? 'end' : 'leave'}">${isHost() ? 'End room' : 'Leave'}</button></div>
+  return `<div class="lobby"><div class="topbar"><span>🃏 Family Rummy</span><button class="btn-ghost btn-small" data-act="${isHost() ? 'end' : 'leave'}">${isHost() ? 'End room' : 'Leave'}</button></div>
     <div class="panel">
       <div class="center muted">Room code</div>
       <div class="code">${esc(S.code)}</div>
@@ -511,98 +658,153 @@ function lobbyView() {
       <h2>Players (${ids.length}/6)</h2>
       <ul class="plist">${list}</ul>
     </div>
-    <div class="panel stack">${hostBit}</div>`;
+    <div class="panel stack">${hostBit}</div></div>`;
 }
 
 function playerChips() {
   const p = S.pub;
   return p.players.map((u) => {
-    const cls = [p.turn === u && p.phase !== 'ended' ? 'turn' : '', S.presence[u] ? '' : 'off'].join(' ');
-    return `<span class="chip ${cls}" data-k="p:${u}"><span class="dot ${S.presence[u] ? '' : 'off'}"></span>${esc(nameOf(u))}${u === S.uid ? ' (you)' : ''} · ${p.counts[u]} cards</span>`;
+    const cls = [p.turn === u && p.phase !== 'ended' ? 'turn' : '', S.presence[u] ? '' : 'off', u === S.uid ? 'me' : ''].join(' ');
+    return `<span class="chip ${cls}" data-k="p:${u}"><span class="dot ${S.presence[u] ? '' : 'off'}"></span><b>${esc(nameOf(u))}</b><i>${p.counts[u]}</i></span>`;
   }).join('');
 }
 
-function turnBar() {
+function statusHtml() {
   const p = S.pub;
-  if (p.phase === 'ended') return '';
+  if (!p.players.includes(S.uid)) return `<div class="status" data-k="turn">${esc(nameOf(p.turn))}'s turn<small>You'll get cards next round</small></div>`;
   if (myTurn()) {
-    const sub = p.phase === 'draw' ? 'Take a card from the deck or the open pile' : 'Tap one card, then Throw — or Show if you are ready';
-    return `<div class="turnbar mine" data-k="turn">Your turn!<small>${sub}</small></div>`;
+    const sub = p.phase === 'draw' ? 'Drag a card from the deck or open pile into your hand' : 'Drag a card onto the open pile — or onto SHOW to finish';
+    return `<div class="status mine" data-k="turn">Your turn!<small>${sub}</small></div>`;
   }
-  return `<div class="turnbar" data-k="turn">${esc(nameOf(p.turn))}'s turn<small>${p.phase === 'draw' ? 'taking a card…' : 'throwing a card…'}</small></div>`;
+  return `<div class="status" data-k="turn">${esc(nameOf(p.turn))}'s turn<small>${p.phase === 'draw' ? 'picking a card…' : 'throwing a card…'}</small></div>`;
+}
+
+function handCard(c) {
+  return cardHtml(c, { drag: true, cls: (S.selected.has(c) ? 'sel ' : '') + (S.fresh.has(c) ? 'fresh' : '') });
 }
 
 function groupHtml(g, i) {
   const a = R.analyzeGroup(g, wildRank());
-  const cards = g.map((c) => cardHtml(c, { drag: true, cls: (S.selected.has(c) ? 'sel ' : '') + (S.fresh.has(c) ? 'fresh' : '') })).join('');
-  const add = S.selected.size && !g.every((c) => S.selected.has(c)) ? `<button class="addhere" data-act="addto" data-g="${i}">⬇ Add here</button>` : '';
-  return `<div class="group ${a.valid ? 'valid' : ''}" data-drop="${i}"><div class="cards">${cards}</div><div class="row" style="gap:6px"><span class="badge ${a.kind}">${a.label}</span>${add}</div></div>`;
+  return `<div class="group ${a.valid ? 'valid' : ''}" data-drop="g:${i}"><div class="cards">${g.map(handCard).join('')}</div><span class="badge ${a.kind}">${a.label}</span></div>`;
 }
 
 function handView() {
-  if (!S.arr) return '<p class="center muted">Dealing your cards…</p>';
-  const { groups, loose } = S.arr;
+  if (!S.arr) return '<div class="hand"><p class="muted">Dealing your cards…</p></div>';
+  const hide = (g) => g.filter((c) => !S.hidden.has(c));
+  const groups = S.arr.groups.map(hide).filter((g) => g.length);
+  const loose = hide(S.arr.loose);
   const looseHtml = loose.length
-    ? `<div class="group" data-drop="loose"><div class="cards">${loose.map((c) => cardHtml(c, { drag: true, cls: (S.selected.has(c) ? 'sel ' : '') + (S.fresh.has(c) ? 'fresh' : '') })).join('')}</div><span class="badge loose">Not grouped</span></div>`
+    ? `<div class="group loose" data-drop="loose"><div class="cards">${loose.map(handCard).join('')}</div><span class="badge loose">New</span></div>`
     : '';
-  return `<div class="hand">${groups.map(groupHtml).join('')}${looseHtml}
-      <div class="newzone" data-drop="new">Drop here for<br>a new group</div></div>`;
+  return `<div class="hand">${groups.map((g) => groupHtml(g, S.arr.groups.indexOf(g) >= 0 ? S.arr.groups.indexOf(g) : 0)).join('')}${looseHtml}<div class="newzone" data-drop="new"><span>+</span></div></div>`;
 }
 
 function resultView() {
   const p = S.pub;
   const w = p.winner;
   const groups = (p.reveal && p.reveal.groups) || [];
-  const others = p.players.filter((u) => u !== w).map((u) => `<div class="who">${esc(nameOf(u))}${u === S.uid ? ' (you)' : ''}</div>
-      <div class="hand"><div class="group"><div class="cards">${(p.reveal.hands[u] || []).map((c) => cardHtml(c)).join('')}</div></div></div>`).join('');
   const wg = groups.map((g) => {
     const a = R.analyzeGroup(g, wildRank());
     return `<div class="group valid"><div class="cards">${g.map((c) => cardHtml(c)).join('')}</div><span class="badge ${a.kind}">${a.label}</span></div>`;
   }).join('');
-  return `<div class="panel result" data-k="result">
+  const others = p.players.filter((u) => u !== w).map((u) => `<div class="rrow"><div class="who">${esc(nameOf(u))}${u === S.uid ? ' (you)' : ''}</div>
+      <div class="cards">${(p.reveal.hands[u] || []).map((c) => cardHtml(c)).join('')}</div></div>`).join('');
+  return `<div class="overlay"><div class="sheet result" data-k="result">
       <h2>🎉 ${w === S.uid ? 'You win!' : esc(nameOf(w)) + ' wins!'}</h2>
-      <div class="who">${esc(nameOf(w))}'s show</div>
-      <div class="mini"><div class="hand">${wg}</div></div>
-      <div class="mini">${others}</div>
-      <div class="stack" style="margin-top:14px"><button class="btn-gold" data-act="again" ${S.pending ? 'disabled' : ''}>Play again</button></div>
-    </div>`;
+      <div class="mini">
+        <div class="rrow"><div class="who">${esc(nameOf(w))}</div><div class="wgroups">${wg}</div></div>
+        ${others}
+      </div>
+      <button class="btn-gold" data-act="again" ${S.pending ? 'disabled' : ''}>Play again</button>
+    </div></div>`;
+}
+
+function menuView() {
+  const msg = `Come play Rummy with us! 🃏 Room ${S.code}\n${inviteUrl()}`;
+  return `<div class="overlay" data-act="menu"><div class="sheet menu">
+      <div class="center muted">Room</div><div class="code">${esc(S.code)}</div>
+      <a class="btn btn-wa" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Invite on WhatsApp</a>
+      <button data-act="copy">Copy invite link</button>
+      <button data-act="${isHost() ? 'end' : 'leave'}">${isHost() ? 'End room for everyone' : 'Leave game'}</button>
+      <button class="btn-gold" data-act="menu">Back to game</button>
+    </div></div>`;
 }
 
 function gameView() {
   const p = S.pub;
   const playing = p.players.includes(S.uid);
-  const mine = myTurn();
-  const canDraw = mine && p.phase === 'draw' && !S.pending;
-  const canThrow = mine && p.phase === 'discard' && !S.pending;
-  const top = `<div class="topbar"><span>Room <b>${esc(S.code)}</b> · Round ${p.round}</span>
-      <span class="row" style="flex:0 0 auto;gap:6px"><button class="btn-ghost btn-small" data-act="copy">Invite</button>
-      <button class="btn-ghost btn-small" data-act="${isHost() ? 'end' : 'leave'}">${isHost() ? 'End room' : 'Leave'}</button></span></div>
-    <div class="players">${playerChips()}</div>`;
-  const log = `<div class="panel"><ul class="log">${(p.log || []).slice().reverse().slice(0, 5).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>`;
-  if (p.phase === 'ended') return top + resultView() + log;
-
+  const draw = canDraw();
+  const thr = canThrow();
+  const last = (p.log || [])[p.log ? p.log.length - 1 : 0] || '';
   const wild = p.jokers && p.wild
-    ? `<div class="pile">${cardHtml(p.wild, { cls: 'lg' })}<span>Wild joker: all ${R.rankLabel(p.wild[0])}s</span></div>` : '';
-  const table = `<div class="table">
-      <div class="pile ${canDraw ? 'live' : 'disabled'}" data-act="deck"><div class="card back lg" data-k="deck"></div><span>Deck (${p.deckCount})</span></div>
-      <div class="pile ${canDraw ? 'live' : 'disabled'}" data-act="open">${cardHtml(p.openTop, { cls: 'lg', key: true })}<span>Open card</span></div>
-      ${wild}
-    </div>`;
-  if (!playing) {
-    return top + turnBar() + table + `<div class="panel center">You joined during this round.<br>You'll get cards when the next round starts.</div>` + log;
+    ? `<div class="pile wild">${cardHtml(p.wild)}<span>Wild: ${R.rankLabel(p.wild[0])}s</span></div>` : '';
+  return `<div class="game">
+    <header class="gbar">
+      <div class="players">${playerChips()}</div>
+      <button class="iconbtn" data-act="tray" aria-label="Reactions">😀</button>
+      <button class="iconbtn" data-act="menu" aria-label="Menu">☰</button>
+    </header>
+    ${S.tray ? `<div class="tray">${REACTIONS.map(([e, t], i) => `<button class="rx" data-act="react" data-e="${i}"><span>${e}</span><small>${t}</small></button>`).join('')}</div>` : ''}
+    <section class="mid">
+      <div class="info">${statusHtml()}<div class="ticker">${esc(last)}</div></div>
+      <div class="piles">
+        <div class="pile ${draw ? 'live' : ''}" data-pile="deck"><div class="card back" data-k="deck"></div><span>Deck ${p.deckCount}</span></div>
+        <div class="pile ${draw ? 'live' : ''} ${thr ? 'target' : ''}" data-pile="open" data-drop="throw">${cardHtml(p.openTop, { key: true })}<span>Open</span></div>
+        ${playing ? `<div class="pile ${thr ? 'target' : ''}" data-pile="show" data-drop="show"><div class="card slot">SHOW</div><span>Finish</span></div>` : ''}
+        ${wild}
+      </div>
+    </section>
+    <section class="handwrap">
+      ${playing ? handView() : '<div class="hand"><p class="muted">You joined during this round — you will be dealt in next round.</p></div>'}
+      ${playing ? `<div class="tools">${S.selected.size >= 2 ? '<button class="pill" data-act="group">Group</button>' : ''}<button class="pill" data-act="sort">Sort</button></div>` : ''}
+    </section>
+    ${p.phase === 'ended' ? resultView() : ''}
+    ${S.menu ? menuView() : ''}
+  </div>`;
+}
+
+// Size the cards so every group fits side by side with no scrolling.
+function fitHand() {
+  const wrap = $app.querySelector('.handwrap');
+  const hand = wrap && wrap.querySelector('.hand');
+  if (!hand) return;
+  const n = hand.querySelectorAll('[data-card]').length;
+  const g = Math.max(1, hand.querySelectorAll('.group').length);
+  if (!n) return;
+  const W = wrap.clientWidth - 16;
+  const H = wrap.clientHeight - 8;
+  const fits = (cw, rows) => {
+    const ch = cw * 1.42;
+    if (rows * (ch * 1.2 + 24) > H) return false;
+    const rn = Math.ceil(n / rows), rg = Math.ceil(g / rows);
+    const v = (W - 34 - rg * (cw + 16)) / Math.max(1, rn - rg);
+    return v >= cw * 0.42;
+  };
+  const best = (rows) => { let cw = 120; while (cw > 30 && !fits(cw, rows)) cw -= 1; return cw; };
+  const one = best(1), two = best(2);
+  const rows = two > one * 1.25 ? 2 : 1;
+  let cw = rows === 2 ? two : one;
+  hand.classList.toggle('wrap', rows === 2);
+  const apply = () => {
+    const rn = Math.ceil(n / rows), rg = Math.ceil(g / rows);
+    let v = (W - 34 - rg * (cw + 16)) / Math.max(1, rn - rg);
+    v = Math.max(cw * 0.3, Math.min(v, cw * 0.62));
+    hand.style.setProperty('--cw', cw + 'px');
+    hand.style.setProperty('--ch', cw * 1.42 + 'px');
+    hand.style.setProperty('--ov', (v - cw) + 'px');
+  };
+  apply();
+  // Centered content can spill on both sides, so measure the actual rows.
+  const overflow = () => {
+    const kids = [...hand.children];
+    const hr = hand.getBoundingClientRect();
+    return kids.some((k) => { const r = k.getBoundingClientRect(); return r.left < hr.left - 1 || r.right > hr.right + 1; })
+      || hand.scrollHeight > wrap.clientHeight;
+  };
+  for (let i = 0; i < 25 && overflow(); i++) {
+    cw *= 0.94;
+    apply();
   }
-  const btns = p.phase === 'draw' || !mine
-    ? `<button class="btn-gold" data-act="deck" ${canDraw ? '' : 'disabled'}>Take from deck</button>
-       <button class="btn-gold" data-act="open" ${canDraw ? '' : 'disabled'}>Take open card</button>`
-    : `<button class="btn-gold" data-act="throw" ${canThrow ? '' : 'disabled'}>Throw selected card</button>
-       <button data-act="show" ${canThrow ? '' : 'disabled'}>Show</button>`;
-  return top + turnBar() + table + `<div class="actions">${btns}</div>` + handView() + `
-    <div class="row">
-      <button class="btn-small" data-act="sort">Sort</button>
-      <button class="btn-small" data-act="group">Make group</button>
-      <button class="btn-small" data-act="ungroup">Ungroup</button>
-    </div>
-    <p class="small muted center">Tap cards to select. On a computer you can also drag them. ★ = joker</p>` + log;
 }
 
 // ---------- motion ----------
@@ -643,8 +845,16 @@ function animateChanges(before, prev, screenChanged) {
   const chipRect = (uid) => { const el = now.get('p:' + uid); return el ? el.getBoundingClientRect() : null; };
   let dealt = 0;
 
+  const fly = S.flyFrom && Date.now() - S.flyFrom.at < 4000 ? S.flyFrom : null;
   for (const [k, el] of now) {
-    const b = before.get(k);
+    let b = before.get(k);
+    if (fly && k.startsWith('c:') && fly.ids.has(k.slice(2))) {
+      b = { rect: fly.rect, text: '' };
+      fly.ids.delete(k.slice(2));
+    } else if (fly && fly.deck && !b && k.startsWith('c:') && !el.closest('.pile')) {
+      b = { rect: fly.rect, text: '' };
+      fly.deck = false;
+    }
     const r = el.getBoundingClientRect();
     const base = baseTransform(el);
     if (b) {
@@ -704,6 +914,41 @@ function animateChanges(before, prev, screenChanged) {
     confetti(pub.winner === S.uid);
     if (pub.winner === S.uid && navigator.vibrate) navigator.vibrate([80, 40, 80, 40, 200]);
   }
+}
+
+// A reaction bubble pops out of the sender's name.
+function showReaction(uid, i) {
+  const r = REACTIONS[i];
+  if (!r || S.screen !== 'game') return;
+  const chip = $app.querySelector(`[data-k="p:${uid}"]`);
+  const at = chip ? chip.getBoundingClientRect() : { left: innerWidth / 2, top: 40, width: 0, height: 0, bottom: 40 };
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.innerHTML = `<span>${r[0]}</span><b>${esc(nameOf(uid))}</b> ${esc(r[1])}`;
+  document.body.appendChild(b);
+  const w = b.offsetWidth;
+  const x = Math.max(6, Math.min(innerWidth - w - 6, at.left + at.width / 2 - w / 2));
+  Object.assign(b.style, { left: x + 'px', top: (at.bottom + 6) + 'px' });
+  b.animate([
+    { opacity: 0, transform: 'translateY(-10px) scale(.5)' },
+    { opacity: 1, transform: 'translateY(4px) scale(1.08)', offset: 0.12 },
+    { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.2 },
+    { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.85 },
+    { opacity: 0, transform: 'translateY(-14px) scale(.9)' },
+  ], { duration: REDUCED ? 1800 : 2600, easing: EASE }).onfinish = () => b.remove();
+  // Big emoji floats up from the middle of the table.
+  if (!REDUCED) {
+    const f = document.createElement('div');
+    f.className = 'floatmoji';
+    f.textContent = r[0];
+    document.body.appendChild(f);
+    f.animate([
+      { opacity: 0, transform: 'translate(-50%, 20px) scale(.3) rotate(-20deg)' },
+      { opacity: 1, transform: 'translate(-50%, -10px) scale(1.3) rotate(8deg)', offset: 0.25 },
+      { opacity: 0, transform: 'translate(-50%, -120px) scale(1) rotate(0)' },
+    ], { duration: 1600, easing: EASE }).onfinish = () => f.remove();
+  }
+  if (uid !== S.uid && navigator.vibrate) navigator.vibrate(30);
 }
 
 function confetti(big) {

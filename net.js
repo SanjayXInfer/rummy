@@ -172,6 +172,12 @@ export class Host {
     let error = null;
     let changed = false;
 
+    if (move.type === 'react') {
+      // Emoji reaction: shown to everyone, no effect on the game.
+      const i = Number(move.e);
+      if (this.state && Number.isInteger(i) && i >= 0 && i < 20) paths['public/react'] = { uid: from, e: i, at: Date.now() };
+      return this.write(paths);
+    }
     if (move.type === 'start' || move.type === 'again') {
       const ended = !this.state || this.state.phase === 'ended';
       if (move.type === 'start' && from !== uid) error = 'Only the room creator can start';
@@ -188,7 +194,7 @@ export class Host {
           const jokers = this.state ? this.state.jokers : (await getMeta(this.code)).jokers !== false;
           this.state = R.newRound({ players, names, jokers, round: (this.state ? this.state.round : 0) + 1 });
           const hands = {};
-          for (const p of players) hands[p] = { cards: this.state.hands[p] };
+          for (const p of players) hands[p] = { cards: this.state.hands[p], round: this.state.round };
           paths.hands = hands;
           changed = true;
         }
