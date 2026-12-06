@@ -112,6 +112,9 @@ async function boot() {
 
 async function enterRoom(create) {
   const name = (document.getElementById('name').value || '').trim().slice(0, 20);
+  // Read the code now: the render below redraws the screen and empties the inputs.
+  const el = document.getElementById('code');
+  S.typedCode = ((el && el.value) || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   if (!name) return toast('Please type your name first', true);
   store.set('name', name);
   if (S.busy) return;
@@ -121,9 +124,9 @@ async function enterRoom(create) {
     if (create) {
       watch(await Net.createRoom(name));
     } else {
-      const el = document.getElementById('code');
-      const code = ((el && el.value) || params.get('room') || '').trim().toUpperCase();
+      const code = S.typedCode || (params.get('room') || '').trim().toUpperCase();
       if (!code) throw new Error('Type the room code');
+      if (code.length !== 4) throw new Error('Room codes have 4 letters');
       const meta = await Net.getMeta(code);
       if (!meta) throw new Error(`Room ${code} not found — check the code`);
       const players = await Net.getPlayers(code);
@@ -666,7 +669,7 @@ function homeView() {
       ${last ? `<button data-act="rejoin" data-code="${esc(last)}" ${b}>Rejoin room ${esc(last)}</button>` : ''}
       <div class="divider">— or join with a code —</div>
       <div class="row">
-        <input id="code" type="text" maxlength="4" placeholder="CODE" style="text-transform:uppercase">
+        <input id="code" type="text" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase" value="${esc(S.typedCode || '')}">
         <button data-act="join" ${b}>Join</button>
       </div>
     </div>`;
