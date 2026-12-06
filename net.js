@@ -180,7 +180,7 @@ export class Host {
     }
     if (move.type === 'start' || move.type === 'again') {
       const ended = !this.state || this.state.phase === 'ended';
-      if (move.type === 'start' && from !== uid) error = 'Only the room creator can start';
+      if (from !== uid) error = move.type === 'start' ? 'Only the room creator can start' : 'Only the room creator can start the next round';
       else if (!ended) error = move.type === 'again' ? 'The round is still going' : null;
       else {
         const all = await getPlayers(this.code);

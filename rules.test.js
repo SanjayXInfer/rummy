@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analyzeGroup, validateShow, makeDeck, newRound, applyMove, publicView, normalizeState, suitGroups,
+  analyzeGroup, validateShow, validateDeclare, makeDeck, newRound, applyMove, publicView, normalizeState, suitGroups,
 } from './rules.js';
 
 const kind = (cards, wild = null) => analyzeGroup(cards, wild).kind;
@@ -227,4 +227,57 @@ test('normalizeState restores arrays Firebase drops', () => {
   assert.deepEqual(st.deck, []);
   assert.deepEqual(st.open, []);
   assert.deepEqual(st.hands.a, []);
+});
+
+test('declare with slots: 1st pure, 2nd any life, rest sets or sequences', () => {
+  const ok = [['AS0', '2S0', '3S0'], ['4H0', 'XJ0', '6H0', '7H0'], ['9C0', '9D0', '9H0'], ['KS0', 'KD0', 'KC0']];
+  assert.deepEqual(validateDeclare(ok, null), { ok: true, reason: '' });
+  // Lives swapped: the 1st slot must be the pure one.
+  const swapped = [ok[1], ok[0], ok[2], ok[3]];
+  assert.match(validateDeclare(swapped, null).reason, /1st life must be a pure sequence/);
+  // A set in the 2nd-life slot is not a life.
+  assert.match(validateDeclare([ok[0], ok[2], ok[1], ok[3]], null).reason, /2nd life must be a sequence/);
+  // Bad group 4.
+  assert.match(validateDeclare([ok[0], ok[1], ok[2], ['KS0', 'KD0', '2C0']], null).reason, /Group 4 is not a valid/);
+  // Long lives can leave slots empty.
+  const long = [['AS0', '2S0', '3S0', '4S0', '5S0', '6S0', '7S0'], ['9H0', 'TH0', 'JH0'], ['QD0', 'QC0', 'QH0'], []];
+  assert.equal(validateDeclare(long, null).ok, true);
+  assert.match(validateDeclare([ok[0], ok[1], ok[2], []], null).reason, /Place all 13/);
+});
+
+test('show move with slots goes through the engine', () => {
+  let st = newRound({ players: ['a', 'b'], names: { a: 'A', b: 'B' }, jokers: false, rng: seeded(4) });
+  const p = st.players[st.turn];
+  st.hands[p] = ['AS0', '2S0', '3S0', '5H0', '6H0', '7H0', '8H0', '9C0', '9D0', '9H0', 'KS0', 'KD0', 'KC0', '4D0'];
+  st.phase = 'discard';
+  const slots = [['5H0', '6H0', '7H0', '8H0'], ['AS0', '2S0', '3S0'], ['9C0', '9D0', '9H0'], ['KS0', 'KD0', 'KC0']];
+  // Both pure, so either order is fine.
+  let r = applyMove(st, p, { type: 'show', slots, discard: '4D0' });
+  assert.equal(r.error, null);
+  assert.equal(publicView(r.state).reveal.slots, true);
+  // Pair of 9s plus a stray card in group 3: invalid, turn continues.
+  const bad = [['5H0', '6H0', '7H0', '8H0'], ['AS0', '2S0', '3S0'], ['9C0', '9D0', 'KC0'], ['KS0', 'KD0', '9H0']];
+  r = applyMove(st, p, { type: 'show', slots: bad, discard: '4D0' });
+  assert.match(r.error, /Group 3 is not a valid/);
+  // Firebase drops empty slots: an object with a missing key still works.
+  const sparse = { 0: ['AS0', '2S0', '3S0', '4D0', '5H0'].slice(0, 3), 1: ['5H0', '6H0', '7H0', '8H0'], 3: ['9C0', '9D0', '9H0', 'KS0', 'KD0', 'KC0'] };
+  r = applyMove(st, p, { type: 'show', slots: sparse, discard: '4D0' });
+  assert.match(r.error, /Group 4 is not a valid/);
+});
+
+test('sorry, wrong show: round ends with no winner and the attempt is revealed', () => {
+  const st = newRound({ players: ['a', 'b'], names: { a: 'A', b: 'B' }, jokers: true, rng: seeded(8) });
+  const p = st.players[st.turn];
+  assert.match(applyMove(st, p, { type: 'wrongshow', slots: [] }).error, /Take a card first/);
+  const drawn = applyMove(st, p, { type: 'draw', src: 'deck' }).state;
+  const h = drawn.hands[p];
+  const r = applyMove(drawn, p, { type: 'wrongshow', slots: [h.slice(0, 3), h.slice(3, 6), ['NOTMINE'], []] });
+  assert.equal(r.error, null);
+  const v = publicView(r.state);
+  assert.equal(v.phase, 'ended');
+  assert.equal(v.winner, null);
+  assert.equal(v.wrong, p);
+  assert.deepEqual(v.reveal.groups[2], []); // cards not in the hand are ignored
+  assert.equal(v.reveal.hands[p].length, 14);
+  assert.match(v.log[v.log.length - 1], /wrong show/);
 });

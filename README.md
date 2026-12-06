@@ -89,17 +89,19 @@ node --test
 6. **On your turn** (yellow "Your turn!" plus a buzz on Android phones), play with your finger or mouse:
    - **Take a card:** drag it from the **deck** or the **open card** into your hand, or just tap the pile.
    - **Throw:** drag a card onto the **open pile**. You can also tap a card, then tap the open pile. You can't throw back the card you just took from the open pile.
-   - **Show:** drag your 14th card onto the **SHOW** slot.
-     - Valid show: the round ends and everyone sees all the hands.
-     - Not valid: only you see what's missing (e.g. "Need a pure life"). There's no penalty, and it's still your turn.
-7. **Arrange cards:** all your groups sit side by side, each with a badge (**Pure life ✓**, **Life with joker ✓**, **Set ✓**, **Not valid**).
-   - Drag a card into another group, or onto **＋ New group** (it appears while you drag) to start a new group.
+   - **Show:** drag your 14th card onto the **SHOW** slot. A declare board opens with four slots: **1st life** (must be a pure sequence), **2nd life** (any sequence), **Group 3** and **Group 4** (a set or sequence; they can stay empty if your lives are long). Your groups are already placed in order; drag cards between slots, then tap **Declare ✓**.
+     - Valid: the round ends and everyone sees the winner's slots and all hands.
+     - Not valid: only you see it, with the wrong slots outlined in red. Fix them and tap **Declare again**, or tap **Sorry, wrong show 🙈**.
+     - **Sorry, wrong show** (available any time on the board) ends the round with no winner; everyone sees the attempt and all hands.
+     - Dragged to SHOW by mistake? Tap **Back to game** before you declare.
+7. **Arrange cards however you like**, all side by side. The game gives no hints while you play; it only checks when you declare.
+   - Drag a card into another group, or onto **＋ New group** (it appears while you drag). Pairs like 5♣ 5♦ waiting for a third are fine.
    - Tap several cards and press **Group** to put them together.
-   - **Sort** keeps your valid groups and sorts the rest by suit.
+   - **Sort** sorts your cards by suit.
    - A card you just drew shows up in the blue **New** group.
    - **😀** sends a reaction (😂 Haha!, 😜 Too slow!, 🏆 I win!…) that pops up over your name for everyone.
    - **☰** has Invite, Leave and End room.
-8. Tap **Play again** to deal a new round. Anyone who joined in the meantime is dealt in.
+8. The host taps **Start next round** to deal again. Anyone who joined in the meantime is dealt in.
 
 ### Rules used
 
@@ -110,8 +112,8 @@ node --test
 - **Pure life:** no joker is used as a substitute. A wild-rank card sitting in its natural place still counts as pure (4♥ 5♥ 6♥ when 5s are wild).
 - **Set:** 3 or 4 cards of the same rank, all in different suits (two 7♥ from two decks don't count). Jokers may substitute.
 - A group made only of jokers is valid filler, but it never counts as a life.
-- **Valid show:** all 13 cards in valid groups, with at least two lives, and at least one of them pure. With jokers off, every life is pure anyway.
-- There's no scoring, no drop, and no penalties.
+- **Valid show:** all 13 cards placed in the declare slots. 1st life must be a pure sequence, 2nd life any sequence, and groups 3–4 valid sets or sequences. With jokers off, every sequence is pure anyway.
+- There's no scoring and no drop. A wrong show simply ends the round.
 
 ## Troubleshooting
 

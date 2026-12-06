@@ -99,6 +99,22 @@ export function validateShow(groups, wildRank = null) {
   return missing.length ? { ok: false, reason: missing.join(' · ') } : { ok: true, reason: '' };
 }
 
+// Check a declaration made with slots: [1st life, 2nd life, group 3, group 4].
+// Slot 1 must be a pure sequence, slot 2 any sequence, slots 3–4 a set or sequence (or empty).
+export const SLOT_NAMES = ['1st life', '2nd life', 'Group 3', 'Group 4'];
+export function validateDeclare(slots, wildRank = null) {
+  const g = [0, 1, 2, 3].map((i) => (Array.isArray(slots[i]) ? slots[i] : []));
+  const count = g.reduce((n, x) => n + x.length, 0);
+  if (count !== HAND_SIZE) return { ok: false, reason: `Place all ${HAND_SIZE} cards in the slots` };
+  const problems = [];
+  if (!analyzeGroup(g[0], wildRank).pure) problems.push('1st life must be a pure sequence (no joker)');
+  if (!analyzeGroup(g[1], wildRank).life) problems.push('2nd life must be a sequence');
+  for (const i of [2, 3]) {
+    if (g[i].length && !analyzeGroup(g[i], wildRank).valid) problems.push(`${SLOT_NAMES[i]} is not a valid set or sequence`);
+  }
+  return problems.length ? { ok: false, reason: problems.join(' · ') } : { ok: true, reason: '' };
+}
+
 // Sort order for display: by suit, then rank; jokers last.
 export function sortCards(cards, wildRank = null) {
   const key = (c) => (isJoker(c, wildRank) ? 1000 : SUITS.indexOf(c[1]) * 100 + rankNum(c[0]));
@@ -148,7 +164,11 @@ export function normalizeState(st) {
   st.tookOpen = st.tookOpen || null;
   st.wild = st.wild || null;
   st.winner = st.winner || null;
+  st.wrong = st.wrong || null;
   st.winGroups = st.winGroups || null;
+  // Firebase may return a list with an empty slot as an object or with holes.
+  if (st.winGroups && !Array.isArray(st.winGroups)) st.winGroups = [0, 1, 2, 3].map((i) => st.winGroups[i] || []);
+  if (Array.isArray(st.winGroups)) st.winGroups = st.winGroups.map((g) => g || []);
   return st;
 }
 
@@ -199,20 +219,36 @@ export function applyMove(state, uid, move, rng = Math.random) {
     addLog(st, `${who} threw ${cardLabel(move.card)}`);
   } else if (move.type === 'show') {
     if (st.phase !== 'discard') return fail('Take a card first, then Show');
-    const groups = Array.isArray(move.groups) ? move.groups.filter(Array.isArray) : [];
+    const slotMode = move.slots != null;
+    const pick = (x) => (Array.isArray(x) ? x.filter((c) => typeof c === 'string') : []);
+    const groups = slotMode
+      ? [0, 1, 2, 3].map((i) => pick(move.slots[i]))
+      : (Array.isArray(move.groups) ? move.groups.filter(Array.isArray) : []);
     const used = [...groups.flat(), move.discard];
     const handSet = new Set(hand);
     if (used.length !== hand.length || new Set(used).size !== used.length || !used.every((c) => handSet.has(c)))
       return fail('Your groups do not match your hand — try again');
     if (move.discard === st.tookOpen) return fail("You can't throw the card you just took from the open pile");
-    const v = validateShow(groups, wildRankOf(st));
+    const v = slotMode ? validateDeclare(groups, wildRankOf(st)) : validateShow(groups, wildRankOf(st));
     if (!v.ok) return fail('Not a valid show yet — ' + v.reason);
     hand.splice(hand.indexOf(move.discard), 1);
     st.open.push(move.discard);
     st.winner = uid;
     st.winGroups = groups;
+    st.winSlots = slotMode;
     st.phase = 'ended';
     addLog(st, `🎉 ${who} made a valid show and won!`);
+  } else if (move.type === 'wrongshow') {
+    // "Sorry, wrong show": the round ends with no winner; everyone sees the attempt.
+    if (st.phase !== 'discard') return fail('Take a card first');
+    const pick = (x) => (Array.isArray(x) ? x.filter((c) => typeof c === 'string' && hand.includes(c)) : []);
+    const raw = move.slots || {};
+    st.winGroups = [0, 1, 2, 3].map((i) => pick(raw[i]));
+    st.winSlots = true;
+    st.winner = null;
+    st.wrong = uid;
+    st.phase = 'ended';
+    addLog(st, `🙈 ${who} made a wrong show`);
   } else {
     return fail('Unknown move');
   }
@@ -228,12 +264,12 @@ export function publicView(st) {
     round: st.round, players: st.players, names: st.names, jokers: st.jokers, wild: st.wild,
     turn: st.players[st.turn], phase: st.phase, openTop: st.open[st.open.length - 1] || null,
     openCount: st.open.length, deckCount: st.deck.length, counts, log: st.log.slice(-6),
-    winner: st.winner, seq: st.seq,
+    winner: st.winner, wrong: st.wrong || null, seq: st.seq,
   };
   if (st.phase === 'ended') {
     const hands = {};
     for (const p of st.players) hands[p] = sortCards(st.hands[p], wildRankOf(st));
-    view.reveal = { groups: st.winGroups, hands };
+    view.reveal = { groups: st.winGroups, hands, slots: !!st.winSlots };
   }
   return view;
 }

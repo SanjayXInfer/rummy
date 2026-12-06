@@ -30,7 +30,7 @@ const S = {
   pending: 0, seenNotice: undefined, lastTurnMine: false, dragging: false, dirty: false,
   screen: 'loading', busy: false,
   upright: false,
-  hidden: new Set(), flyFrom: null, menu: false, tray: false, reactAt: undefined, reactCool: 0,
+  hidden: new Set(), flyFrom: null, menu: false, declare: null, tray: false, reactAt: undefined, reactCool: 0,
 };
 
 // ---------- helpers ----------
@@ -198,6 +198,7 @@ async function onData(key, val) {
     S.pub = val;
     if (val && (!prev || prev.seq !== val.seq || prev.round !== val.round)) { S.pending = 0; S.hidden.clear(); }
     if (val && prev && prev.round !== val.round) S.selected.clear();
+    if (S.declare && !(val && val.turn === S.uid && val.phase === 'discard')) S.declare = null;
     const mine = myTurn();
     if (mine && !S.lastTurnMine && val.phase === 'draw') {
       if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
@@ -220,7 +221,8 @@ async function onData(key, val) {
       S.pending = 0;
       S.hidden.clear();
       S.shake = true;
-      toast(n.text, true, 5000);
+      if (S.declare) { S.declare.error = n.text.replace(/^Not a valid show yet — /, ''); S.declare.checking = false; }
+      else toast(n.text, true, 5000);
     }
     syncArrangement();
   } else {
@@ -350,6 +352,17 @@ const actions = {
   },
   home: () => { S.screen = 'home'; render(); },
   menu: () => { S.menu = !S.menu; S.tray = false; render(); },
+  declare: () => declareNow(),
+  undeclare: () => { S.declare = null; S.selected.clear(); render(); },
+  wrongshow: () => {
+    if (!S.declare || S.pending) return;
+    if (!confirm('Sorry, wrong show? This ends the round for everyone.')) return;
+    send({ type: 'wrongshow', slots: S.declare.slots.map((g) => g.slice()) });
+  },
+  toslot: (el) => {
+    if (!S.selected.size) return;
+    moveDeclare(orderedSelected(), el.dataset.s === 'rest' ? 'rest' : Number(el.dataset.s));
+  },
   upright: () => { S.upright = true; store.set('upright', '1'); render(); },
   landscape: async () => {
     // Android: full screen + lock sideways. iPhone: just rotate the phone.
@@ -388,16 +401,42 @@ function throwCard(c) {
   S.selected.delete(c);
   send({ type: 'discard', card: c });
 }
+// Open the declare board: your groups fill the 4 slots in order; anything left waits below.
 function showWith(c) {
   if (!canThrow()) return hint(myTurn() ? 'Take a card first, then Show' : 'Wait for your turn');
   const strip = (g) => g.filter((x) => x !== c);
   const groups = S.arr.groups.map(strip).filter((g) => g.length);
-  const loose = strip(S.arr.loose);
-  if (loose.length) groups.push(loose);
-  S.hidden.add(c);
-  S.selected.delete(c);
-  toast('Checking your show…');
-  send({ type: 'show', groups, discard: c });
+  const slots = [0, 1, 2, 3].map((i) => groups[i] || []);
+  const rest = [...groups.slice(4).flat(), ...strip(S.arr.loose)];
+  S.declare = { finish: c, slots, rest, error: '' };
+  S.selected.clear();
+  render();
+}
+
+// Move cards on the declare board: dest is 0–3 (a slot) or 'rest'.
+function moveDeclare(ids, dest, before = null) {
+  const D = S.declare;
+  const lists = [...D.slots, D.rest];
+  const order = lists.flat();
+  ids = order.filter((c) => ids.includes(c));
+  for (const l of lists) for (const c of ids) { const i = l.indexOf(c); if (i >= 0) l.splice(i, 1); }
+  const target = dest === 'rest' ? D.rest : D.slots[dest];
+  const at = before && !ids.includes(before) ? target.indexOf(before) : -1;
+  target.splice(at < 0 ? target.length : at, 0, ...ids);
+  D.error = '';
+  S.selected.clear();
+  render();
+}
+
+function declareNow() {
+  const D = S.declare;
+  if (!D || D.rest.length) return hint('Put every card into a slot first');
+  if (S.pending) return;
+  D.error = '';
+  D.checking = true;
+  D.tried = true;
+  send({ type: 'show', slots: D.slots.map((g) => g.slice()), discard: D.finish });
+  render();
 }
 
 $app.addEventListener('click', (e) => {
@@ -417,7 +456,7 @@ let G = null;
 
 $app.addEventListener('pointerdown', (e) => {
   if (e.button > 0 || G) return;
-  const card = e.target.closest('.hand [data-card]');
+  const card = e.target.closest('.hand [data-card], .declare [data-card]');
   const pile = e.target.closest('[data-pile]');
   if (!card && !pile) return;
   G = { id: card && card.dataset.card, pile: pile && pile.dataset.pile, el: card || pile.querySelector('.card'), x0: e.clientX, y0: e.clientY, pid: e.pointerId, started: false };
@@ -484,13 +523,14 @@ function startDrag(e) {
   S.dragging = true;
   for (const id of G.ids) $app.querySelector(`[data-card="${id}"]`)?.classList.add('lifted');
   document.body.classList.add('dragging', G.pile ? 'drag-pile' : 'drag-card');
-  if (G.id && G.ids.length === 1 && canThrow()) document.body.classList.add('can-throw');
+  if (G.id && G.ids.length === 1 && canThrow() && !S.declare) document.body.classList.add('can-throw');
   if (navigator.vibrate) navigator.vibrate(8);
   return true;
 }
 function g_isPile() { return !!G.pile; }
 function orderedSelected() {
-  return [...S.arr.groups.flat(), ...S.arr.loose].filter((c) => S.selected.has(c));
+  const all = S.declare ? [...S.declare.slots.flat(), ...S.declare.rest] : [...S.arr.groups.flat(), ...S.arr.loose];
+  return all.filter((c) => S.selected.has(c));
 }
 
 // Which drop target is under the pointer, and what dropping there would do.
@@ -504,6 +544,7 @@ function zoneAt(g, x, y) {
   const z = el.closest('[data-drop]');
   if (!z) return null;
   const d = z.dataset.drop;
+  if (S.declare) return d.startsWith('s:') ? { kind: 'slot', z, dest: d.slice(2) } : null;
   if (d === 'throw' || d === 'show') return document.body.classList.contains('can-throw') ? { kind: d, z } : null;
   if (d === 'new' || d === 'loose' || d.startsWith('g:')) return { kind: 'move', z, dest: d };
   return null;
@@ -552,7 +593,10 @@ function endDrag(g, x, y) {
   if (zone.kind === 'draw') drawFrom(g.pile);
   else if (zone.kind === 'throw') throwCard(g.id);
   else if (zone.kind === 'show') showWith(g.id);
-  else {
+  else if (zone.kind === 'slot') {
+    moveDeclare(g.ids, zone.dest === 'rest' ? 'rest' : Number(zone.dest), insertPoint(zone.z, x, g.ids));
+    return;
+  } else {
     const d = zone.dest;
     const dest = d === 'new' || d === 'loose' ? d : Number(d.slice(2));
     moveCards(g.ids, dest, d === 'new' ? null : insertPoint(zone.z, x, g.ids));
@@ -693,39 +737,72 @@ function handCard(c) {
   return cardHtml(c, { drag: true, cls: (S.selected.has(c) ? 'sel ' : '') + (S.fresh.has(c) ? 'fresh' : '') });
 }
 
+// No validity hints while playing: the check happens only when you declare.
 function groupHtml(g, i) {
-  const a = R.analyzeGroup(g, wildRank());
-  return `<div class="group ${a.valid ? 'valid' : ''}" data-drop="g:${i}"><div class="cards">${g.map(handCard).join('')}</div><span class="badge ${a.kind}">${a.label}</span></div>`;
+  return `<div class="group" data-drop="g:${i}"><div class="cards">${g.map(handCard).join('')}</div></div>`;
 }
 
 function handView() {
   if (!S.arr) return '<div class="hand"><p class="muted">Dealing your cards…</p></div>';
   const hide = (g) => g.filter((c) => !S.hidden.has(c));
-  const groups = S.arr.groups.map(hide).filter((g) => g.length);
+  // Keep each group's real index so a drop lands in the group under your finger.
+  const groups = S.arr.groups.map((g, i) => [hide(g), i]).filter(([g]) => g.length);
   const loose = hide(S.arr.loose);
   const looseHtml = loose.length
     ? `<div class="group loose" data-drop="loose"><div class="cards">${loose.map(handCard).join('')}</div><span class="badge loose">New</span></div>`
     : '';
-  return `<div class="hand">${groups.map((g) => groupHtml(g, S.arr.groups.indexOf(g) >= 0 ? S.arr.groups.indexOf(g) : 0)).join('')}${looseHtml}<div class="newzone" data-drop="new">＋ New group</div></div>`;
+  return `<div class="hand">${groups.map(([g, i]) => groupHtml(g, i)).join('')}${looseHtml}<div class="newzone" data-drop="new">＋ New group</div></div>`;
+}
+
+const SLOT_HINT = ['Pure sequence', 'Sequence', 'Set or sequence', 'Set or sequence'];
+function declareView() {
+  const D = S.declare;
+  const dc = (c) => cardHtml(c, { drag: true, cls: S.selected.has(c) ? 'sel' : '' });
+  // After a failed declare, mark the slots the host rejected.
+  const bad = (i) => D.error && D.error.includes(R.SLOT_NAMES[i]);
+  const slot = (g, i) => `<div class="slot ${bad(i) ? 'bad' : ''}" data-drop="s:${i}">
+      <div class="slothead" data-act="toslot" data-s="${i}"><b>${bad(i) ? '✗ ' : ''}${R.SLOT_NAMES[i]}</b><span>${SLOT_HINT[i]}</span></div>
+      <div class="cards">${g.map(dc).join('') || '<span class="empty">Drop cards here</span>'}</div></div>`;
+  return `<div class="declare">
+    <div class="dhead">
+      <div><b>Arrange your show</b><span class="muted"> · throwing</span></div>
+      ${cardHtml(D.finish, { cls: 'finish' })}
+      ${D.error ? `<div class="derr">${/Place all/.test(D.error) ? esc(D.error) : 'Wrong show — fix the red slots, or say sorry'}</div>` : `<div class="dtip">Drag cards into the slots. ${S.selected.size ? 'Tap a slot name to move the selected cards.' : ''}</div>`}
+    </div>
+    <div class="slots">${D.slots.map(slot).join('')}</div>
+    <div class="slot rest" data-drop="s:rest">
+      <div class="slothead" data-act="toslot" data-s="rest"><b>Not placed</b><span>${D.rest.length} card${D.rest.length === 1 ? '' : 's'}</span></div>
+      <div class="cards">${D.rest.map(dc).join('') || '<span class="empty">All cards placed ✓</span>'}</div>
+    </div>
+    <div class="dbtns">
+      ${D.tried ? '' : '<button class="btn-ghost" data-act="undeclare">Back to game</button>'}
+      <button class="btn-sorry" data-act="wrongshow" ${S.pending ? 'disabled' : ''}>Sorry, wrong show 🙈</button>
+      <button class="btn-gold" data-act="declare" ${D.rest.length || D.checking || S.pending ? 'disabled' : ''}>${D.checking ? 'Checking…' : D.tried ? 'Declare again ✓' : 'Declare ✓'}</button>
+    </div>
+  </div>`;
 }
 
 function resultView() {
   const p = S.pub;
   const w = p.winner;
   const groups = (p.reveal && p.reveal.groups) || [];
-  const wg = groups.map((g) => {
+  const wg = groups.map((g, i) => {
+    if (!g || !g.length) return '';
     const a = R.analyzeGroup(g, wildRank());
-    return `<div class="group valid"><div class="cards">${g.map((c) => cardHtml(c)).join('')}</div><span class="badge ${a.kind}">${a.label}</span></div>`;
+    const name = p.reveal.slots ? `${R.SLOT_NAMES[i]}: ` : '';
+    return `<div class="group ${a.valid ? 'valid' : ''}"><div class="cards">${g.map((c) => cardHtml(c)).join('')}</div><span class="badge ${a.kind}">${name}${a.label}</span></div>`;
   }).join('');
-  const others = p.players.filter((u) => u !== w).map((u) => `<div class="rrow"><div class="who">${esc(nameOf(u))}${u === S.uid ? ' (you)' : ''}</div>
+  const who = w || p.wrong;
+  const others = p.players.filter((u) => u !== who).map((u) => `<div class="rrow"><div class="who">${esc(nameOf(u))}${u === S.uid ? ' (you)' : ''}</div>
       <div class="cards">${(p.reveal.hands[u] || []).map((c) => cardHtml(c)).join('')}</div></div>`).join('');
   return `<div class="overlay"><div class="sheet result" data-k="result">
-      <h2>🎉 ${w === S.uid ? 'You win!' : esc(nameOf(w)) + ' wins!'}</h2>
+      <h2>${w ? `🎉 ${w === S.uid ? 'You win!' : esc(nameOf(w)) + ' wins!'}` : `🙈 ${p.wrong === S.uid ? 'Oops — your wrong show' : esc(nameOf(p.wrong)) + ' made a wrong show'}`}</h2>
       <div class="mini">
-        <div class="rrow"><div class="who">${esc(nameOf(w))}</div><div class="wgroups">${wg}</div></div>
+        <div class="rrow"><div class="who">${esc(nameOf(who))}</div><div class="wgroups">${wg}</div></div>
         ${others}
       </div>
-      <button class="btn-gold" data-act="again" ${S.pending ? 'disabled' : ''}>Play again</button>
+      ${isHost() ? `<button class="btn-gold" data-act="again" ${S.pending ? 'disabled' : ''}>Start next round</button>`
+        : `<p class="center muted">Waiting for ${esc(nameOf(S.meta.host))} to start the next round…</p>`}
     </div></div>`;
 }
 
@@ -769,8 +846,9 @@ function gameView() {
       <button class="iconbtn" data-act="menu" aria-label="Menu">☰</button>
     </div>
     <section class="handwrap">
-      ${playing ? handView() : '<div class="hand"><p class="muted">You joined during this round — you will be dealt in next round.</p></div>'}
+      ${playing ? (S.declare ? '' : handView()) : '<div class="hand"><p class="muted">You joined during this round — you will be dealt in next round.</p></div>'}
     </section>
+    ${S.declare && p.phase !== 'ended' ? declareView() : ''}
     ${p.phase === 'ended' ? resultView() : ''}
     ${S.menu ? menuView() : ''}
     ${!S.upright ? `<div class="rotate"><div class="phone">📱</div><b>Turn your phone sideways</b><span>All your cards fit side by side</span>
@@ -928,7 +1006,7 @@ function animateChanges(before, prev, screenChanged) {
     if (res) res.animate([{ opacity: 0, transform: 'scale(.85) translateY(20px)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.34,1.56,.64,1)' });
     clearTimeout(toastTimer);
     $toast.hidden = true;
-    confetti(pub.winner === S.uid);
+    if (pub.winner) confetti(pub.winner === S.uid);
     if (pub.winner === S.uid && navigator.vibrate) navigator.vibrate([80, 40, 80, 40, 200]);
   }
 }
